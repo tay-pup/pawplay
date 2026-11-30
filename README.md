@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="images/banner.png" alt="Pawplay: record and replay your coding" width="860">
+</p>
+
+<p align="center">
   <b>Hit record. Code. Play it back at 250x.</b><br>
   Pawplay records everything you type in VS Code and replays it at any speed, ready for your coding videos. Or point it at finished code and watch it get typed out like a real person wrote it.
 </p>
