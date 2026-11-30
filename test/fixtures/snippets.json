@@ -1,0 +1,124 @@
+{
+  "Note callout": {
+    "prefix": "pn-note",
+    "body": [
+      "> **Note**",
+      "> $1"
+    ],
+    "description": "A clean note callout using a Markdown blockquote."
+  },
+  "Important callout": {
+    "prefix": "pn-important",
+    "body": [
+      "> **Important**",
+      "> $1"
+    ],
+    "description": "An important callout."
+  },
+  "Warning callout": {
+    "prefix": "pn-warning",
+    "body": [
+      "> **Warning**",
+      "> $1"
+    ],
+    "description": "A warning callout."
+  },
+  "Image embed": {
+    "prefix": "pn-image",
+    "body": [
+      "![${1:Description}]( ${2:./images/image.png} )"
+    ],
+    "description": "Embed an image with meaningful alt text."
+  },
+  "Image with HTML sizing": {
+    "prefix": "pn-image-size",
+    "body": [
+      "<img src=\"${1:./images/image.png}\" alt=\"${2:Description}\" width=\"${3:720}\">"
+    ],
+    "description": "Embed and size an image using HTML."
+  },
+  "Task list": {
+    "prefix": "pn-tasks",
+    "body": [
+      "- [ ] ${1:First task}",
+      "- [ ] ${2:Second task}",
+      "- [x] ${3:Completed task}"
+    ],
+    "description": "A GitHub-flavoured Markdown task list."
+  },
+  "Table": {
+    "prefix": "pn-table",
+    "body": [
+      "| ${1:Column} | ${2:Column} |",
+      "| --- | --- |",
+      "| ${3:Value} | ${4:Value} |"
+    ],
+    "description": "A simple Markdown table."
+  },
+  "Code block": {
+    "prefix": "pn-code",
+    "body": [
+      "``` ${1:language}",
+      "${2:code}",
+      "```"
+    ],
+    "description": "A fenced code block."
+  },
+  "Math block": {
+    "prefix": "pn-math",
+    "body": [
+      "$$",
+      "${1:E = mc^2}",
+      "$$"
+    ],
+    "description": "A display LaTeX math block."
+  },
+  "Mermaid diagram": {
+    "prefix": "pn-mermaid",
+    "body": [
+      "```mermaid",
+      "flowchart TD",
+      "    A[${1:Start}] --> B[${2:Finish}]",
+      "```"
+    ],
+    "description": "A Mermaid flowchart."
+  },
+  "Document front matter": {
+    "prefix": "pn-frontmatter",
+    "body": [
+      "---",
+      "title: ${1:Untitled note}",
+      "date: ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}",
+      "tags: [${2:notes}]",
+      "---",
+      "",
+      "# ${3:Title}",
+      "",
+      "${4:Start writing...}"
+    ],
+    "description": "YAML front matter and a starter note."
+  },
+  "Horizontal divider": {
+    "prefix": "pn-divider",
+    "body": [
+      "",
+      "---",
+      ""
+    ],
+    "description": "A horizontal divider."
+  },
+  "Underlined text": {
+    "prefix": "pn-underline",
+    "body": [
+      "__${1:underlined text}__"
+    ],
+    "description": "Underlined text in PupNotes."
+  },
+  "Highlighted text": {
+    "prefix": "pn-highlight",
+    "body": [
+      "==${1:highlighted text}=="
+    ],
+    "description": "Highlighted text."
+  }
+}

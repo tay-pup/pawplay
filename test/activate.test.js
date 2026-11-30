@@ -1,0 +1,27 @@
+const Module = require('module');
+const fake = require('./fake-vscode');
+const os = require('os'), path = require('path');
+const cmds = {};
+fake.window.createStatusBarItem = () => ({ show() {}, hide() {}, dispose() {} });
+fake.window.showInformationMessage = async (m) => { console.log('info:', m); };
+fake.window.showWarningMessage = async (m) => { console.log('warn:', m); };
+fake.window.showErrorMessage = async (m) => { console.log('ERROR:', m); };
+fake.window.showQuickPick = async (items) => items.find((i) => i.value === 250) || items[0];
+fake.workspace.getConfiguration = () => ({ get: (k, d) => (k === 'countdownSeconds' ? 0 : d) });
+fake.commands.registerCommand = (id, fn) => { cmds[id] = fn; return { dispose() {} }; };
+fake.env = { openExternal() {} };
+Module._load = ((o) => function (r, ...a) { return r === 'vscode' ? fake : o.call(this, r, ...a); })(Module._load);
+const ext = require('../src/extension');
+(async () => {
+  ext.activate({ subscriptions: [], globalStorageUri: { fsPath: path.join(os.tmpdir(), 'pawplay-test-storage') } });
+  const doc = fake.workspace._addDoc('Demo.cs', 'class Demo\n{\n    void Run()\n    {\n        Console.WriteLine("hi");\n    }\n}\n', 'csharp');
+  const ed = await fake.window.showTextDocument(doc);
+  await cmds['pawplay.toggleRecording']();
+  await ed.edit((b) => b.replace(new fake.Range(new fake.Position(0, 0), new fake.Position(0, 0)), '// hello\n'));
+  await new Promise((r) => setTimeout(r, 20));
+  await cmds['pawplay.toggleRecording']();
+  await cmds['pawplay.replayLast']();
+  await fake.window.showTextDocument(doc);
+  await cmds['pawplay.autoReplay']();
+  console.log('commands:', Object.keys(cmds).length, '| final auto text matches:', fake.window.activeTextEditor.document.getText() === doc.getText());
+})();
