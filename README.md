@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#the-player">Player</a> ·
+  <a href="#live-view-show-what-the-code-does">Live view</a> ·
   <a href="#videos-for-tiktok-shorts-and-youtube">Videos</a> ·
   <a href="#faq">FAQ</a>
 </p>
@@ -45,9 +46,35 @@ Type out a **whole file**, several files, or just a **selection** (perfect for s
 
 - **Timeline:** drag anywhere, or play at 0.5x–250x. <kbd>Space</kbd> plays/pauses, <kbd>←</kbd>/<kbd>→</kbd> skip.
 - **Clip:** **Start here** / **End here** (or <kbd>I</kbd> / <kbd>O</kbd>) to export just one part.
+- **Tabs:** Look, Live view and Clip, all in the side panel.
 - **Look:** six themes, **16:9** or **9:16 vertical**, **floating window** or **full editor** layout, text size, line numbers and an optional big **title**.
 - Real syntax colours for C#, JavaScript/TypeScript, Python, Java, C/C++, Go, Rust, PHP, Ruby, Lua, SQL, JSON, CSS, HTML, shell and more.
 - **Markdown is shown formatted** (headings, bold, checkboxes, tables, code blocks), like a live preview.
+
+## Live view: show what the code does
+
+<img src="images/live-videos.png" alt="Live view: a website building itself, and Python and C++ programs running" width="860">
+
+Turn on **Live view** and Pawplay shows the result next to the code, in the player and in every video you export:
+
+- **Browser** for HTML and CSS: the page builds itself as the code is typed, in a real browser frame. Stylesheets linked from your HTML are picked up automatically. (JavaScript doesn't run in the preview, and images show as placeholders.)
+- **Terminal** for everything else: once the code is finished, a styled terminal "runs" it: the command is typed, the output prints, and inputs get typed in. It always plays at normal speed, even in a 250x video, so people can read it.
+
+**Run it for real** fills the terminal with your program's **actual output**. Pawplay runs your finished code with the tools on your PC and types in any answers you give it:
+
+| Language | Needs |
+| --- | --- |
+| Python | Python |
+| JavaScript / TypeScript | Node.js (TypeScript: Node 22+ or tsx) |
+| C# | .NET SDK |
+| C / C++ | gcc / g++ or clang |
+| Java | Java 11+ |
+| Go, Rust, Ruby, PHP, Lua | their usual toolchain |
+| Bash / PowerShell | bash / pwsh |
+
+Prefer to write it yourself? The terminal script is plain text: `$ ` starts a command, `{text}` is typed by the user, and everything else is output.
+
+<img src="images/live.png" alt="The Live view tab in the Pawplay player" width="860">
 
 ## Videos for TikTok, Shorts and YouTube
 

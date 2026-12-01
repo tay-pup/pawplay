@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -467,6 +467,46 @@
           "type": "boolean",
           "default": true,
           "description": "Show Markdown formatted (headings, bold, tables) in the player and exports, like a live preview."
+        },
+        "pawplay.live.mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "auto",
+            "browser",
+            "terminal"
+          ],
+          "enumDescriptions": [
+            "Just the code",
+            "Browser for HTML; terminal when the recording has a terminal script",
+            "Always show a live browser preview (HTML/CSS)",
+            "Always show a terminal"
+          ],
+          "default": "auto",
+          "description": "What to show next to the code in the player and exported videos."
+        },
+        "pawplay.live.shell": {
+          "type": "string",
+          "enum": [
+            "bash",
+            "powershell"
+          ],
+          "default": "bash",
+          "description": "Look of the live terminal prompt."
+        },
+        "pawplay.live.size": {
+          "type": "number",
+          "default": 45,
+          "minimum": 30,
+          "maximum": 65,
+          "description": "How much of the frame the live view takes, in percent."
+        },
+        "pawplay.live.fontSize": {
+          "type": "number",
+          "default": 24,
+          "minimum": 14,
+          "maximum": 40,
+          "description": "Terminal text size in the live view (measured at 1080p)."
         }
       }
     },

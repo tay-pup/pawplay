@@ -109,6 +109,7 @@ function settingsHtml(webview, extUri) {
   <div class="brand"><i class="codicon codicon-play-circle"></i> Pawplay</div>
   <a href="#look" class="on"><i class="codicon codicon-paintcan"></i> Video look</a>
   <a href="#export"><i class="codicon codicon-export"></i> Exporting</a>
+  <a href="#live"><i class="codicon codicon-preview"></i> Live view</a>
   <a href="#typing"><i class="codicon codicon-sparkle"></i> Typing style</a>
   <a href="#recording"><i class="codicon codicon-record"></i> Recording</a>
   <a href="#playback"><i class="codicon codicon-play"></i> Playback</a>
@@ -186,6 +187,23 @@ function settingsHtml(webview, extUri) {
     <label class="switch"><span>Ask where to save every time</span><input type="checkbox" data-key="export.askWhere"></label>
   </section>
 
+  <section id="live">
+    <h1>Live view</h1>
+    <p class="muted">Show what the code does right next to it: a browser for HTML/CSS, or a terminal that runs the program once the code is written.</p>
+    <h2>Show next to the code</h2>
+    <div class="tiles" id="liveMode2" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <button class="tile" data-v="off"><b><i class="codicon codicon-circle-slash"></i> Off</b><span>Just the code.</span></button>
+      <button class="tile" data-v="auto"><b><i class="codicon codicon-wand"></i> Auto</b><span>Browser for HTML. Terminal when there's a script.</span></button>
+      <button class="tile" data-v="browser"><b><i class="codicon codicon-globe"></i> Browser</b><span>Live web page preview.</span></button>
+      <button class="tile" data-v="terminal"><b><i class="codicon codicon-terminal"></i> Terminal</b><span>The program running.</span></button>
+    </div>
+    <div class="grid2">
+      <div><h2>Terminal style</h2><div class="seg" id="shell2"><button data-v="bash">Bash  $</button><button data-v="powershell">PowerShell  PS&gt;</button></div></div>
+      <div><h2>Live view size</h2><div class="slider"><span>Share of the frame</span><output></output><input type="range" min="30" max="65" step="1" data-key="live.size" data-fmt="pctInt"></div></div>
+    </div>
+    <div class="slider"><span>Terminal text size</span><output></output><input type="range" min="14" max="40" step="1" data-key="live.fontSize" data-fmt="px"></div>
+  </section>
+
   <section id="typing">
     <h1>Typing style</h1>
     <p class="muted">How the auto-typer behaves. Start from a style, then fine-tune.</p>
@@ -246,32 +264,58 @@ function playerHtml(webview, extUri) {
     </div>
   </div>
   <aside class="panel">
-    <div class="pblock">
-      <div class="label">Theme</div>
-      <div class="swatches" id="themes"></div>
+    <div class="tabs" id="tabs">
+      <button data-tab="look" class="on"><i class="codicon codicon-paintcan"></i> Look</button>
+      <button data-tab="live"><i class="codicon codicon-preview"></i> Live view</button>
+      <button data-tab="clip"><i class="codicon codicon-scissors"></i> Clip</button>
     </div>
-    <div class="pblock">
-      <div class="label">Shape</div>
-      <div class="seg" id="aspect"><button data-v="wide" title="YouTube, Reddit"><span class="shape wide"></span> 16:9</button><button data-v="tall" title="TikTok, Shorts, Reels"><span class="shape tall"></span> 9:16</button></div>
+    <div class="tabpage" data-page="look">
+      <div class="pblock"><div class="label">Theme</div><div class="swatches" id="themes"></div></div>
+      <div class="pblock"><div class="label">Shape</div>
+        <div class="seg" id="aspect"><button data-v="wide" title="YouTube, Reddit"><span class="shape wide"></span> 16:9</button><button data-v="tall" title="TikTok, Shorts, Reels"><span class="shape tall"></span> 9:16</button></div></div>
+      <div class="pblock"><div class="label">Layout</div>
+        <div class="seg" id="frame"><button data-v="window">Floating window</button><button data-v="full">Full editor</button></div></div>
+      <div class="pblock"><div class="slider"><span class="label">Text size</span><output id="fontOut"></output><input id="fontSize" type="range" min="16" max="56" step="1"></div></div>
+      <div class="pblock"><div class="label">Title on video</div><input id="videoTitle" type="text" placeholder="Optional big title"></div>
+      <div class="pblock"><label class="switch"><span>Line numbers</span><input id="lineNumbers" type="checkbox"></label></div>
     </div>
-    <div class="pblock">
-      <div class="label">Layout</div>
-      <div class="seg" id="frame"><button data-v="window">Floating window</button><button data-v="full">Full editor</button></div>
+    <div class="tabpage hidden" data-page="live">
+      <div class="pblock">
+        <div class="label">Show next to the code</div>
+        <div class="seg" id="liveMode"><button data-v="off">Off</button><button data-v="auto">Auto</button><button data-v="browser">Browser</button><button data-v="terminal">Terminal</button></div>
+        <p id="liveHint" class="muted small" style="margin:8px 0 0"></p>
+      </div>
+      <div class="pblock"><div class="slider"><span class="label">Live view size</span><output id="liveSizeOut"></output><input id="liveSize" type="range" min="30" max="65" step="1"></div></div>
+      <div id="termOpts">
+        <div class="pblock">
+          <div class="label">Terminal style</div>
+          <div class="seg" id="shell"><button data-v="bash">Bash  $</button><button data-v="powershell">PowerShell  PS&gt;</button></div>
+        </div>
+        <div class="pblock">
+          <div class="label">Run it for real</div>
+          <p class="muted small" style="margin:0 0 6px">Runs your finished code and records what it prints. If it asks for input, put the answers here, one per line:</p>
+          <textarea id="inputs" rows="3" placeholder="50&#10;75&#10;68" spellcheck="false"></textarea>
+          <button id="runReal" class="btn primary block" style="margin-top:8px"><i class="codicon codicon-play"></i> Run it for real</button>
+          <p id="runStatus" class="small" style="margin:6px 0 0"></p>
+        </div>
+        <div class="pblock">
+          <div class="label">Terminal script</div>
+          <textarea id="script" rows="8" spellcheck="false" placeholder="$ dotnet run&#10;Hello!"></textarea>
+          <p class="muted small" style="margin:6px 0 0"><code>$ </code> starts a command · <code>{text}</code> is typed by the user · it plays once the code is finished</p>
+        </div>
+        <div class="pblock"><div class="slider"><span class="label">Terminal text size</span><output id="termFontOut"></output><input id="termFont" type="range" min="14" max="40" step="1"></div></div>
+      </div>
+      <div id="browserOpts" class="pblock">
+        <p class="muted small" style="margin:0">The browser shows your HTML and CSS as it's typed. JavaScript doesn't run in it, and images show as placeholders.</p>
+      </div>
     </div>
-    <div class="pblock">
-      <div class="slider"><span class="label">Text size</span><output id="fontOut"></output><input id="fontSize" type="range" min="16" max="56" step="1"></div>
-    </div>
-    <div class="pblock">
-      <div class="label">Title on video</div>
-      <input id="videoTitle" type="text" placeholder="Optional big title">
-    </div>
-    <div class="pblock">
-      <label class="switch"><span>Line numbers</span><input id="lineNumbers" type="checkbox"></label>
-    </div>
-    <div class="pblock">
-      <div class="label">Clip <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· export just a part</span></div>
-      <div class="row"><button id="markIn" class="btn grow" title="Clip starts here (I)"><i class="codicon codicon-debug-step-into"></i> Start here</button><button id="markOut" class="btn grow" title="Clip ends here (O)"><i class="codicon codicon-debug-step-out"></i> End here</button></div>
-      <div class="row small" style="margin-top:6px"><span id="trimInfo" class="muted grow">Whole recording</span><button id="clearTrim" class="link hidden">Clear</button></div>
+    <div class="tabpage hidden" data-page="clip">
+      <div class="pblock">
+        <div class="label">Export just a part</div>
+        <div class="row"><button id="markIn" class="btn grow" title="Clip starts here (I)"><i class="codicon codicon-debug-step-into"></i> Start here</button><button id="markOut" class="btn grow" title="Clip ends here (O)"><i class="codicon codicon-debug-step-out"></i> End here</button></div>
+        <div class="row small" style="margin-top:8px"><span id="trimInfo" class="muted grow">Whole recording</span><button id="clearTrim" class="link hidden">Clear</button></div>
+        <p class="muted small" style="margin:10px 0 0">Tip: press <b>I</b> and <b>O</b> while watching to set the start and end.</p>
+      </div>
     </div>
   </aside>
 </div>

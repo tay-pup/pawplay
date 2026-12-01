@@ -28,6 +28,7 @@ export function fmtSetting(fmt, v) {
   if (fmt === 'sec') return v === 0 ? 'never' : (v / 1000).toFixed(v % 1000 ? 2 : 0).replace(/\.?0+$/, '') + ' s';
   if (fmt === 's') return v ? v + ' s' : 'off';
   if (fmt === 'px') return v + ' px';
+  if (fmt === 'pctInt') return v + '%';
   return String(v);
 }
 

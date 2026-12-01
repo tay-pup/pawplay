@@ -69,6 +69,8 @@ bindChoice($('fps'), (v) => set('export.fps', +v));
 bindChoice($('videoType'), (v) => set('export.videoType', v));
 bindChoice($('scope'), (v) => set('record.scope', v));
 bindChoice($('playIn'), (v) => set('playIn', v));
+bindChoice($('liveMode2'), (v) => set('live.mode', v));
+bindChoice($('shell2'), (v) => set('live.shell', v));
 SPEEDS.forEach((s) => { const o = document.createElement('option'); o.value = s; o.textContent = s === 1 ? '1x (real time)' : `${s}x`; $('speed').appendChild(o); });
 $('speed').onchange = (e) => set('export.speed', +e.target.value);
 $('changeFolder').onclick = () => send('pickFolder');
@@ -114,6 +116,8 @@ function render() {
   setChoice($('videoType'), s['export.videoType'] || 'mp4');
   setChoice($('scope'), s['record.scope'] || 'all');
   setChoice($('playIn'), s.playIn || 'player');
+  setChoice($('liveMode2'), s['live.mode'] || 'auto');
+  setChoice($('shell2'), s['live.shell'] || 'bash');
   $('speed').value = String(s['export.speed'] || 1);
   for (const el of document.querySelectorAll('[data-key]')) {
     const v = s[el.dataset.key];

@@ -2,6 +2,7 @@ import { TapeModel, fmtTime } from './tape.js';
 import { Renderer, THEMES, matchTheme } from './render.js';
 import { exportTape, supportedFormats, estimate, frameSize } from './export.js';
 import { bindChoice, setChoice, SPEEDS } from './ui.js';
+import { LiveController, defaultScript } from './live.js';
 
 const vscode = acquireVsCodeApi();
 const $ = (id) => document.getElementById(id);
@@ -10,15 +11,17 @@ const canvas = $('view');
 const ctx = canvas.getContext('2d', { alpha: false });
 const renderer = new Renderer();
 
-let model = null, tape = null, settings = {}, formats = null, folder = '';
+let model = null, tape = null, settings = {}, formats = null, folder = '', live = null;
 let t = 0, playing = false, speed = 1, lastFrame = 0, trim = null, exporting = false, cancelFlag = false, scrubbing = false;
 let ex = { format: 'video', res: '1080', fps: 60, speed: 1, part: 'all' };
 
 const tall = () => settings['view.aspect'] === 'tall';
 const themeOf = (id) => (id === 'match' || !THEMES[id] ? matchTheme(getComputedStyle(document.documentElement)) : THEMES[id]);
 const theme = () => themeOf(settings['view.theme'] || 'match');
-const view = () => ({ frame: settings['view.frame'] || 'window', fontSize: +settings['view.fontSize'] || 30, lineNumbers: settings['view.lineNumbers'] !== false, tabs: true, caption: (settings['view.title'] || '').trim(), formatMarkdown: settings['view.formatMarkdown'] !== false });
-const range = () => (trim ? [trim[0], trim[1]] : [0, model.duration]);
+const liveSplit = () => 1 - (+settings['live.size'] || 45) / 100;
+const view = () => ({ liveSplit: liveSplit(), frame: settings['view.frame'] || 'window', fontSize: +settings['view.fontSize'] || 30, lineNumbers: settings['view.lineNumbers'] !== false, tabs: true, caption: (settings['view.title'] || '').trim(), formatMarkdown: settings['view.formatMarkdown'] !== false });
+const total = () => model.duration + (live ? live.extra() : 0);
+const range = () => (trim ? [trim[0], trim[1]] : [0, total()]);
 const set = (key, value) => { settings[key] = value; send('setting', { key, value }); };
 
 function fit() {
@@ -38,11 +41,13 @@ function frame(now) {
   const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
   lastFrame = now;
   const [a, b] = range();
-  if (playing) { t += dt * 1000 * speed; if (t >= b) { t = b; playing = false; paintPlay(); } }
+  if (playing) { t += dt * 1000 * (live && live.kind() === 'terminal' && t >= live.termStart() - 300 ? Math.min(speed, 1) : speed); if (t >= b) { t = b; playing = false; paintPlay(); } }
   model.seek(t);
-  renderer.draw(ctx, canvas.width, canvas.height, model, theme(), view(), dt, now);
+  const v = view();
+  if (live) v.live = live.frameOpts(t);
+  renderer.draw(ctx, canvas.width, canvas.height, model, theme(), v, dt, now);
   $('time').textContent = `${fmtTime(t - a)} / ${fmtTime(b - a)}`;
-  if (!scrubbing) $('scrub').value = String(model.duration ? t / model.duration * 1000 : 0);
+  if (!scrubbing) $('scrub').value = String(total() ? t / total() * 1000 : 0);
 }
 
 function paintPlay() {
@@ -59,10 +64,10 @@ function togglePlay() {
 function paintTrim() {
   const band = $('trimband');
   $('clearTrim').classList.toggle('hidden', !trim);
-  if (!trim || !model.duration) { band.style.display = 'none'; $('trimInfo').textContent = 'Whole recording'; return; }
+  if (!trim || !total()) { band.style.display = 'none'; $('trimInfo').textContent = 'Whole recording'; return; }
   band.style.display = 'block';
-  band.style.left = (trim[0] / model.duration * 100) + '%';
-  band.style.width = ((trim[1] - trim[0]) / model.duration * 100) + '%';
+  band.style.left = (trim[0] / total() * 100) + '%';
+  band.style.width = ((trim[1] - trim[0]) / total() * 100) + '%';
   $('trimInfo').textContent = `Clip ${fmtTime(trim[0])} → ${fmtTime(trim[1])} (${fmtTime(trim[1] - trim[0])})`;
 }
 function setTrim(next) {
@@ -123,13 +128,29 @@ function initControls() {
   $('play').onclick = togglePlay;
   $('restart').onclick = () => { t = range()[0]; renderer.resetCamera(); playing = true; paintPlay(); };
   $('speed').onchange = (e) => { speed = +e.target.value; };
-  $('scrub').oninput = (e) => { scrubbing = true; t = +e.target.value / 1000 * model.duration; if (trim) t = Math.min(Math.max(t, trim[0]), trim[1]); };
+  $('scrub').oninput = (e) => { scrubbing = true; t = +e.target.value / 1000 * total(); if (trim) t = Math.min(Math.max(t, trim[0]), trim[1]); };
   $('scrub').onchange = () => { scrubbing = false; };
-  $('markIn').onclick = () => setTrim([t, trim ? trim[1] : model.duration]);
+  $('markIn').onclick = () => setTrim([t, trim ? trim[1] : total()]);
   $('markOut').onclick = () => setTrim([trim ? trim[0] : 0, t]);
   $('clearTrim').onclick = () => setTrim(null);
   $('exportBtn').onclick = openExport;
   $('openSettings').onclick = () => send('openSettings');
+
+  // tabs
+  document.querySelectorAll('#tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#tabs [data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.tabpage').forEach((pg) => pg.classList.toggle('hidden', pg.dataset.page !== b.dataset.tab));
+  }));
+  // live view
+  bindChoice($('liveMode'), (v) => { set('live.mode', v); live.apply(settings); paintLive(); });
+  bindChoice($('shell'), (v) => { set('live.shell', v); live.apply(settings); });
+  $('liveSize').oninput = (e) => { set('live.size', +e.target.value); $('liveSizeOut').textContent = e.target.value + '%'; };
+  $('termFont').oninput = (e) => { set('live.fontSize', +e.target.value); $('termFontOut').textContent = e.target.value + ' px'; live.apply(settings); };
+  let saveTimer = null;
+  const saveTerminal = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => send('terminal', { terminal: { script: $('script').value, inputs: $('inputs').value } }), 400); };
+  $('script').oninput = () => { live.setScript($('script').value); paintLive(); saveTerminal(); };
+  $('inputs').oninput = saveTerminal;
+  $('runReal').onclick = runForReal;
 
   bindChoice($('exFormat'), (v) => { ex.format = v; set('export.format', v); paintExport(); });
   bindChoice($('exRes'), (v) => { ex.res = v; set('export.resolution', v); paintExport(); });
@@ -150,6 +171,43 @@ function initControls() {
     if (e.key === 'i') $('markIn').click();
     if (e.key === 'o') $('markOut').click();
   });
+}
+
+// ---------- live view ----------
+function paintLive() {
+  if (!live) return;
+  const mode = settings['live.mode'] || 'auto';
+  setChoice($('liveMode'), mode);
+  setChoice($('shell'), settings['live.shell'] || 'bash');
+  $('liveSize').value = +settings['live.size'] || 45; $('liveSizeOut').textContent = $('liveSize').value + '%';
+  $('termFont').value = +settings['live.fontSize'] || 24; $('termFontOut').textContent = $('termFont').value + ' px';
+  const html = live.hasHtml();
+  const kind = live.kind();
+  $('termOpts').classList.toggle('hidden', mode === 'off' || mode === 'browser' || (mode === 'auto' && html));
+  $('browserOpts').classList.toggle('hidden', !(html && (mode === 'auto' || mode === 'browser')));
+  $('liveHint').textContent = mode === 'off' ? 'Only the code is shown.'
+    : kind === 'browser' ? 'Showing a live browser: the page builds as the HTML and CSS are typed.'
+    : kind === 'terminal' ? (live.terminal.empty ? 'Showing an empty terminal. Click Run it for real, or write a script.' : 'The terminal runs the program once the code is finished.')
+    : mode === 'browser' ? 'This recording has no HTML file, so there is nothing to preview.'
+    : 'Nothing to show yet. Click Run it for real (or write a script) to add a terminal.';
+  if (!$('script').value) $('script').placeholder = defaultScript(tape) || '$ your command\noutput';
+}
+
+async function runForReal() {
+  const btn = $('runReal'), status = $('runStatus');
+  btn.disabled = true; status.className = 'small muted'; status.textContent = 'Running your code…';
+  const files = model.files.map((f, i) => ({ name: f.name, text: (model.final && model.final[i]) || '' }));
+  const inputs = $('inputs').value.split('\n').map((x) => x.trimEnd()).filter((x) => x.length);
+  const r = await ask({ type: 'run', files, inputs });
+  btn.disabled = false;
+  if (!r || r.error) { status.className = 'small err'; status.textContent = (r && r.error) || 'Something went wrong running the code.'; return; }
+  $('script').value = r.script;
+  live.setScript(r.script);
+  if ((settings['live.mode'] || 'auto') === 'off') { set('live.mode', 'auto'); live.apply(settings); }
+  send('terminal', { terminal: { script: r.script, inputs: $('inputs').value } });
+  status.className = 'small ok';
+  status.textContent = '✓ Done. The terminal will play this after the code is typed.' + (r.warning ? ' ' + r.warning : '');
+  paintLive();
 }
 
 // ---------- export ----------
@@ -180,9 +238,9 @@ function paintExport() {
   $('exVideoNote').textContent = videoType() === 'webm' ? 'WebM (change in Settings)' : 'MP4, plays everywhere';
   $('exFolder').textContent = folder;
   if (!isVideo) { $('exEstimate').textContent = 'Saves the recording itself. Anyone with Pawplay can open and replay it.'; return; }
-  const r = ex.part === 'clip' && trim ? trim : [0, model.duration];
+  const r = ex.part === 'clip' && trim ? trim : [0, total()];
   const fps = ex.format === 'gif' ? Math.min(ex.fps, 50) : ex.fps;
-  const est = estimate(r, ex.speed, fps);
+  const est = estimate(r, ex.speed, fps, live && live.kind() === 'terminal' ? live.termStart() - 300 : null);
   const [W, H] = frameSize(ex.res, tall() ? 'tall' : 'wide');
   let note = `${W}×${H}, ${fmtTime(est.seconds * 1000)} long.`;
   if (ex.format === 'video' && videoType() === 'mp4' && formats && !formats.mp4Fast) {
@@ -212,8 +270,10 @@ async function runExport() {
   };
   try {
     const exportModel = new TapeModel(tape, { maxIdle: settings.maxPauseMs ?? 1500 });
-    const r = ex.part === 'clip' && trim ? trim : [0, model.duration];
-    const out = await exportTape({ model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
+    const exportLive = new LiveController(tape, exportModel, settings);
+    exportLive.setScript($('script').value);
+    const r = ex.part === 'clip' && trim ? trim : [0, exportModel.duration + exportLive.extra()];
+    const out = await exportTape({ live: exportLive, model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
     $('exLabel').textContent = 'Saving…';
     await sendFile(path, out.bytes);
     $('exLabel').textContent = '';
@@ -250,12 +310,15 @@ window.addEventListener('message', (e) => {
   if (m.type === 'load') {
     tape = m.tape; settings = m.settings || {}; folder = m.folder || '';
     model = new TapeModel(tape, { maxIdle: settings.maxPauseMs ?? 1500 });
+    live = new LiveController(tape, model, settings);
+    $('script').value = (tape.terminal && tape.terminal.script) || '';
+    $('inputs').value = (tape.terminal && tape.terminal.inputs) || '';
     trim = tape.trim && tape.trim[1] > tape.trim[0] ? tape.trim.slice() : null;
     t = trim ? trim[0] : 0;
     speed = +(settings['export.speed'] || 1);
     $('title').textContent = m.name || 'Recording';
     $('meta').textContent = `${tape.files.length} file${tape.files.length === 1 ? '' : 's'} · ${fmtTime(model.duration)} · ${tape.kind === 'auto' ? 'auto-typed' : 'recorded'}`;
-    initControls(); paintTrim(); fit();
+    initControls(); paintTrim(); paintLive(); fit();
     playing = !!m.autoplay; paintPlay();
     if (m.autoExport) openExport();
   }
@@ -263,6 +326,7 @@ window.addEventListener('message', (e) => {
     const aspectChanged = m.settings['view.aspect'] !== settings['view.aspect'];
     Object.assign(settings, m.settings);
     if (!model) return;
+    live.apply(settings); paintLive();
     setChoice($('themes'), settings['view.theme'] || 'match');
     setChoice($('aspect'), settings['view.aspect'] || 'wide');
     setChoice($('frame'), settings['view.frame'] || 'window');

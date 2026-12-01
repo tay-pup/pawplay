@@ -32,21 +32,30 @@ export async function supportedFormats() {
   return out;
 }
 
-// frame schedule shared by all formats
-function schedule(range, speed, fps, startHold, endHold) {
+// frame schedule shared by all formats. Everything after `slowFrom` (the live terminal)
+// plays at normal speed, so program output stays readable even in a 250x video.
+function schedule(range, speed, fps, startHold, endHold, slowFrom) {
   const [tin, tout] = range;
-  const span = Math.max(0, tout - tin) / speed;
-  const total = startHold + span + endHold;
+  const cut = slowFrom == null ? tout : Math.max(tin, Math.min(tout, slowFrom));
+  const span1 = Math.max(0, cut - tin) / speed;
+  const span2 = Math.max(0, tout - cut);
+  const total = startHold + span1 + span2 + endHold;
   const frames = Math.max(1, Math.ceil(total / 1000 * fps));
-  const timeAt = (k) => tin + Math.min(span, Math.max(0, k * 1000 / fps - startHold)) * speed;
+  const timeAt = (k) => {
+    const x = k * 1000 / fps - startHold;
+    if (x <= 0) return tin;
+    if (x <= span1) return tin + x * speed;
+    return Math.min(tout, cut + (x - span1));
+  };
   return { frames, timeAt, seconds: total / 1000 };
 }
 
-export function estimate(range, speed, fps) {
-  return schedule(range, speed, fps, 600, 2000);
+export function estimate(range, speed, fps, slowFrom) {
+  return schedule(range, speed, fps, 600, 2000, slowFrom);
 }
 
-export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware }) {
+export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live }) {
+  const slowFrom = live && live.kind() === 'terminal' ? live.termStart() - 300 : null;
   const [W, H] = frameSize(height, aspect);
   const softMp4 = format === 'mp4' && (forceSoftware || !(await canEncode('mp4', W, H, fps)));
   const canvas = document.createElement('canvas');
@@ -54,11 +63,19 @@ export async function exportTape({ model, theme, view, format, height, aspect, f
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: format === 'gif' || softMp4 });
   const renderer = new Renderer();
   const gifFps = Math.min(fps, 50);
-  const plan = schedule(range, speed, format === 'gif' ? gifFps : fps, 600, 2000);
-  const drawAt = (k, f) => {
+  const plan = schedule(range, speed, format === 'gif' ? gifFps : fps, 600, 2000, slowFrom);
+  const drawAt = async (k, f) => {
     const t = plan.timeAt(k);
     model.seek(t);
-    renderer.draw(ctx, W, H, model, theme, Object.assign({}, view, format === 'gif' ? { blink: false } : {}), 1 / f, k * 1000 / f);
+    const waits = [];
+    const opts = Object.assign({}, view, format === 'gif' ? { blink: false } : {}, live ? { live: live.frameOpts(t, waits) } : {});
+    renderer.draw(ctx, W, H, model, theme, opts, 1 / f, k * 1000 / f);
+    if (waits.length) {
+      // the live browser view renders asynchronously: wait for this frame's page, then redraw without moving the camera
+      const before = live.browser.img;
+      await Promise.all(waits);
+      if (live.browser.img !== before) renderer.draw(ctx, W, H, model, theme, opts, 1e-6, k * 1000 / f);
+    }
   };
   model.seek(range[0] - 1);
   model.seek(range[0]);
@@ -94,7 +111,7 @@ async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProg
   for (let k = 0; k < plan.frames; k++) {
     if (cancelled()) { try { encoder.close(); } catch (_) {} throw new Error('cancelled'); }
     if (failure) throw failure;
-    drawAt(k, fps);
+    await drawAt(k, fps);
     const vf = new VideoFrame(canvas, { timestamp: Math.round(k * usPerFrame), duration: Math.round(usPerFrame) });
     encoder.encode(vf, { keyFrame: k % (fps * 2) === 0 });
     vf.close();
@@ -146,7 +163,7 @@ async function exportSoftMp4({ ctx, W, H, plan, drawAt, fps, onProgress, cancell
   try {
     for (let k = 0; k < plan.frames; k++) {
       if (cancelled()) throw new Error('cancelled');
-      drawAt(k, fps);
+      await drawAt(k, fps);
       enc.addFrameRgba(ctx.getImageData(0, 0, W, H).data);
       if (k % 5 === 0) { onProgress(k / plan.frames); await new Promise((r) => setTimeout(r, 0)); }
     }
@@ -171,7 +188,7 @@ async function exportRealtime({ canvas, plan, drawAt, fps, onProgress, cancelled
   const t0 = performance.now();
   for (let k = 0; k < plan.frames; k++) {
     if (cancelled()) { rec.stop(); throw new Error('cancelled'); }
-    drawAt(k, fps);
+    await drawAt(k, fps);
     const due = t0 + (k + 1) * 1000 / fps;
     await new Promise((r) => setTimeout(r, Math.max(0, due - performance.now())));
     if (k % 10 === 0) onProgress(k / plan.frames);
@@ -186,7 +203,7 @@ async function exportRealtime({ canvas, plan, drawAt, fps, onProgress, cancelled
 async function exportGif({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled, model, range }) {
   // one palette for the whole GIF, taken from the finished code (it has every colour in use)
   model.seek(range[1]);
-  drawAt(plan.frames - 1, fps);
+  await drawAt(plan.frames - 1, fps);
   const palette = quantize(ctx.getImageData(0, 0, W, H).data, 256, { format: 'rgb444' });
   model.seek(range[0] - 1);
   model.seek(range[0]);
@@ -200,7 +217,7 @@ async function exportGif({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled, 
   const frameMs = 1000 / fps;
   for (let k = 0; k < plan.frames; k++) {
     if (cancelled()) throw new Error('cancelled');
-    drawAt(k, fps);
+    await drawAt(k, fps);
     const sig = model.versions.join(',') + '|' + model.active + '|' + model.sel.join(',') + '|' + scrollSig(ctx, W, H);
     if (sig === lastSig && pending) { pendingDelay += frameMs; }
     else {
@@ -219,7 +236,7 @@ async function exportGif({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled, 
 
 // cheap fingerprint of a few pixel rows so smooth scrolling still produces new frames
 function scrollSig(ctx, W, H) {
-  const d = ctx.getImageData(Math.floor(W * 0.3), Math.floor(H * 0.5), 1, Math.floor(H * 0.3)).data;
+  const d = new Uint8ClampedArray([...ctx.getImageData(Math.floor(W * 0.3), Math.floor(H * 0.5), 1, Math.floor(H * 0.3)).data, ...ctx.getImageData(Math.floor(W * 0.8), Math.floor(H * 0.2), 1, Math.floor(H * 0.6)).data, ...ctx.getImageData(Math.floor(W * 0.2), Math.floor(H * 0.85), Math.floor(W * 0.6), 1).data]);
   let h = 0;
   for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) | 0;
   return h;

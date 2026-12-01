@@ -8,6 +8,7 @@ const { Player, fmt } = require('./player');
 const { generate, generateInsertion } = require('./generator');
 const { Library, validate } = require('./library');
 const { playerHtml, sidebarHtml, settingsHtml } = require('./webviews');
+const { runProject } = require('./runner');
 
 const SPEEDS = [1, 2, 3, 5, 10, 25, 50, 100, 250];
 const SETTING_KEYS = [
@@ -15,7 +16,8 @@ const SETTING_KEYS = [
   'record.scope', 'record.cursor', 'record.openPlayerAfter',
   'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed',
   'export.format', 'export.videoType', 'export.resolution', 'export.fps', 'export.speed', 'export.askWhere', 'export.folder',
-  'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown'
+  'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown',
+  'live.mode', 'live.shell', 'live.size', 'live.fontSize'
 ];
 
 let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;
@@ -288,6 +290,7 @@ function openPlayer(id, opts = {}) {
   wirePlayer(panel, () => library.load(id), {
     name: () => (library.list(cfg().get('maxPauseMs')).find((i) => i.id === id) || {}).name || tape.name,
     saveTrim: (trim) => library.update(id, (t) => { if (trim) t.trim = trim; else delete t.trim; }),
+    saveTerminal: (terminal) => library.update(id, (t) => { t.terminal = terminal; }),
     opts
   });
 }
@@ -309,6 +312,13 @@ function wirePlayer(panel, loadTape, hooks) {
         }
         case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
         case 'trim': if (hooks.saveTrim) hooks.saveTrim(m.trim); break;
+        case 'terminal': if (hooks.saveTerminal) hooks.saveTerminal(m.terminal); break;
+        case 'run': {
+          const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Pawplay: running your code', cancellable: false }, (progress) =>
+            runProject(m.files || [], m.inputs || [], (msg) => progress.report({ message: msg })));
+          reply(result);
+          break;
+        }
         case 'pickPath': {
           const base = (hooks.name() || 'pawplay').replace(/[\\/:*?"<>|·]+/g, '').replace(/\s+/g, ' ').trim() || 'pawplay';
           const dir = exportFolder();

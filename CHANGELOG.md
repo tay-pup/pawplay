@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 — Live view
+
+- **Live view** next to the code, in the player and in exported videos (16:9 side by side, 9:16 stacked).
+- **Browser** for HTML/CSS: the page builds itself as it's typed, with linked stylesheets applied.
+- **Terminal** for everything else: a scripted terminal that runs the program after the code is written (Bash or PowerShell style). It always plays at readable speed.
+- **Run it for real:** runs your finished code and captures its real output, typing in your inputs. Supports Python, JavaScript, TypeScript, C#, C, C++, Java, Go, Rust, Ruby, PHP, Lua, Bash and PowerShell.
+- Player side panel now has tabs: **Look**, **Live view**, **Clip**.
+- New **Live view** section in Settings: mode, terminal style, size and text size.
+- Code shrinks automatically in split view so long lines fit.
+
 ## 1.2.0 — Redesign, vertical video and MP4 everywhere
 
 - **New sidebar:** one big Record button, clear sections, typing-style presets (Careful, Natural, Messy, Fast), cleaner recordings list.

@@ -15,6 +15,7 @@ window.__msgs=[];window.__file=[];
 window.acquireVsCodeApi=()=>({postMessage(m){window.__msgs.push(m);
   if(m.type==='ready'&&${JSON.stringify(!!initMsg)})setTimeout(()=>window.postMessage(window.__init,'*'),10);
   if(m.type==='pickPath')setTimeout(()=>window.postMessage({type:'reply',id:m.id,value:'/tmp/out.'+m.ext},'*'),10);
+  if(m.type==='run')setTimeout(()=>window.postMessage({type:'reply',id:m.id,value:{script:['$ dotnet run','Guess my number (1-100)!','> {50}','Nope, go higher.','> {68}','Got it in 2 tries!',''].join(String.fromCharCode(10))}},'*'),300);
   if(m.type==='writeChunk'){window.__file[m.index]=m.data;setTimeout(()=>window.postMessage({type:'reply',id:m.id,value:true},'*'),1);}
 },setState(){},getState(){}});
 window.__init=${JSON.stringify(initMsg || null)};
@@ -31,6 +32,13 @@ const settings = { maxPauseMs: 1500, countdownSeconds: 3, playIn: 'player', 'rec
 fs.writeFileSync(path.join(__dirname, '../../player-test.html'), inject(playerHtml(webview, ext), { type: 'load', tape, name: 'Program.cs + app.py', settings, folder: '~/Videos/Pawplay' }));
 fs.writeFileSync(path.join(__dirname, '../../settings-test.html'), inject(settingsHtml(webview, ext), { type: 'state', settings, folder: '~/Videos/Pawplay' }));
 fs.writeFileSync(path.join(__dirname, '../../settings.json'), JSON.stringify(settings));
+const extra = { 'live.mode': 'auto', 'live.shell': 'powershell', 'live.size': 45, 'live.fontSize': 24 };
+Object.assign(settings, extra);
+for (const [file, out] of [['/home/claude/videos/live-game.json', 'player-game-test.html'], ['/home/claude/videos/live-web.json', 'player-web-test.html']]) {
+  const t = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (out.includes('game')) delete t.terminal;
+  fs.writeFileSync(path.join(__dirname, '../../' + out), inject(playerHtml(webview, ext), { type: 'load', tape: t, name: out.includes('game') ? 'Guessing game' : 'Portfolio hero', settings, folder: '~/Videos/Pawplay' }));
+}
 const side = inject(sidebarHtml(webview, ext), null);
 fs.writeFileSync(path.join(__dirname, '../../sidebar-test.html'), side);
 console.log('events', tape.events.length);
