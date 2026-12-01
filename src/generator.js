@@ -465,4 +465,19 @@ function applyEvents(events, initial) {
   return buf;
 }
 
-module.exports = { generate, applyEvents, DEFAULTS, _internal: { parseRange, lineDepths, pairMap } };
+// Type only part of a file: everything outside [start, end) is already there.
+// Offsets are in the LF-normalised text. Returns { initial, events }.
+function generateInsertion(fullText, start, end, userOpts) {
+  const text = fullText.replace(/\r\n/g, '\n');
+  const piece = text.slice(start, end);
+  const initial = text.slice(0, start) + text.slice(end);
+  const events = generate(piece, userOpts).map((ev) => {
+    const out = { t: ev.t };
+    if (ev.c) out.c = ev.c.map(([o, d, x]) => [o + start, d, x]);
+    if (ev.s) out.s = [ev.s[0] + start, ev.s[1] + start];
+    return out;
+  });
+  return { initial, events };
+}
+
+module.exports = { generate, generateInsertion, applyEvents, DEFAULTS, _internal: { parseRange, lineDepths, pairMap } };

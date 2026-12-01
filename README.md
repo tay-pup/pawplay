@@ -8,89 +8,85 @@
 </p>
 
 <p align="center">
-  <a href="#record-and-replay">Record &amp; replay</a> ·
-  <a href="#auto-replay">Auto-replay</a> ·
-  <a href="#controls">Controls</a> ·
+  <a href="#the-player">Player</a> ·
+  <a href="#export">Export</a> ·
   <a href="#settings">Settings</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
 ---
 
-## Two ways to make a coding video
+## Everything in one sidebar
 
-**Record & replay.** Click record, code like normal, then stop. Pawplay saves every keystroke, backspace, cursor jump and file switch. Play it back from 1x to 250x and screen-record the result. Hours of work become a tight 60-second timelapse.
+Click the **play-paw** icon in the Activity Bar. Recording, auto-typing, your recordings library and export settings all live there, along with a status bar showing record time or export progress.
 
-**Auto-replay.** Already finished the code? Pick a file and Pawplay types it out from scratch, the way a person would. It doesn't go top to bottom like a robot. It:
+<img src="images/sidebar.png" alt="The Pawplay sidebar" width="300" align="right">
 
-- writes the main function first, then goes back to add the helpers it calls
-- adds `using` / `import` lines at the top only as it needs them
-- sketches a block's `{ }` first and then fills it in
-- makes the odd typo and backspaces it
-- forgets a `;`, notices a moment later and jumps back to fix it
-- types the first few letters of a long name and "accepts the autocomplete"
-- has auto-closing brackets and auto-indent, just like the real editor
+**Record.** Hit **Start recording**, code like normal, and **Stop & save**. Pawplay captures every keystroke, backspace, cursor move and file switch.
 
-The final result is always **exactly** your original file, character for character.
+- **Pause** whenever you like. Whatever you do while paused is skipped, so you only record the parts you want.
+- **Choose what to record**: every file, only the file you're in, or only the files you pick.
+- Turn cursor recording off if you only care about the typing.
 
-## Install
+**Auto-type.** Already finished the code? Pawplay types it out like a person would, not top to bottom like a robot. It:
 
-1. Open **Extensions** in VS Code (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>).
-2. Search for **Pawplay** and click **Install**.
-3. Click **Pawplay** in the status bar (bottom left).
+- writes `Main` first, then jumps back to add the helpers it calls
+- adds `using` / `import` lines only when it needs them
+- sketches `{ }` first and then fills it in
+- makes a typo now and then and backspaces it
+- forgets a `;` and comes back to fix it
+- "accepts autocomplete" on long names
+- uses auto-closing brackets and auto-indent
 
-<a id="record-and-replay"></a>
-## Record & replay
+Type out a **whole file**, several files, or just a **selection** (perfect for showing one method being written inside an existing file). Sliders tune the typing speed, typos, mistakes, autocomplete and how much it jumps around. The result always ends up **exactly** like your original code.
 
-1. Click **Pawplay → Start recording** in the status bar, or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>. A red **● Rec** timer appears.
-2. Code as usual, across as many files as you like.
-3. Click the red **● Rec** button to stop. The recording is saved automatically.
-4. Click **Replay now**, pick a speed, and start your screen recorder during the 3-second countdown.
+**Library.** Every recording and auto-type is saved, newest first. Click one to open it, or hover to export, rename or delete it.
 
-Replays happen in **fresh copies** of your files, in a temporary folder. Your real files are never touched.
+<br clear="right">
 
-Long breaks in a recording (getting a coffee, reading docs) are shortened automatically, so the replay never stalls. You can change or switch this off with `pawplay.maxPauseMs`.
+## The player
 
-**Replay a recording…** lists everything you've recorded, newest first. From that list you can save a copy (to share or keep with a project), delete it, or open a `.pawplay.json` file someone sent you.
+Recordings open in their own tab, like a video editor for code.
 
-<a id="auto-replay"></a>
-## Auto-replay
+<img src="images/player.png" alt="The Pawplay player" width="860">
 
-- Right-click in a file, or on files in the Explorer, and choose **Pawplay: Auto-Replay (Fake Typing)**. Select several files to have them typed one after another.
-- Or click **Pawplay → Auto-replay this file**.
+- **Timeline:** drag to any moment, or play from 0.5x up to 250x. <kbd>Space</kbd> plays and pauses, and <kbd>←</kbd>/<kbd>→</kbd> skip.
+- **Clips:** press **Set start** / **Set end** (or <kbd>I</kbd> / <kbd>O</kbd>) to keep just the part you want.
+- **Look:** six themes (Match VS Code, Dark Modern, Shades of Purple, Light Modern, Pawplay Lagoon, Pawmark Pink), a window-on-a-backdrop or full-screen frame, font size, line numbers and an optional watermark.
+- Real syntax colours for C#, JavaScript/TypeScript, Python, Java, C/C++, Go, Rust, PHP, Ruby, Lua, SQL, JSON, CSS, HTML, Markdown and shell, with file tabs as it switches between files.
 
-Every run is a little different. Tune the typist in settings: typing speed, how often they make typos, how much they hop around, and how much they use autocomplete.
+## Export
+
+Click **Export** in the player, or the export button on any recording in the sidebar.
+
+| Format | Best for |
+| --- | --- |
+| **Video (WebM)** | YouTube, TikTok, video editors |
+| **Video (MP4)** | When your VS Code supports it (Pawplay checks for you) |
+| **GIF** | READMEs, Discord, quick shares |
+| **.pawplay** | Sending the recording itself. Anyone with Pawplay can open it and replay it |
+
+Choose **480p, 720p, 1080p or 1440p**, **30 or 60 fps**, the playback speed, and whether to export only your clip. Videos are rendered frame by frame, so they're perfectly smooth, often faster than real time, and look exactly like the player.
+
+You can also open any `.pawplay` file straight from the Explorer, and it opens in the player.
 
 <a id="controls"></a>
-## Controls while playing
+## Prefer a real editor tab?
+
+Set **Open replays in → A real editor tab** (Playback section) to have recordings typed into a copy of the file in VS Code itself, with real IntelliSense popups and your own theme. While it plays:
 
 | Control | How |
 | --- | --- |
-| Pause / resume | Click the ⏸ timer in the status bar, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> |
-| Change speed live | Click the speed (e.g. **10x**), or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> / <kbd>←</kbd> |
-| Stop | <kbd>Esc</kbd>, or the ⏹ button |
+| Pause / resume | Click ⏸ in the status bar, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> |
+| Change speed | Click the speed, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> / <kbd>←</kbd> |
+| Stop | <kbd>Esc</kbd> |
 
-Speeds: **1x, 2x, 3x, 5x, 10x, 25x, 50x, 100x, 250x**, or any custom speed from 0.25x to 250x.
-
-If you type in the replay file while it plays, Pawplay stops cleanly instead of making a mess.
+Your real files are never touched: replays use temporary copies.
 
 <a id="settings"></a>
 ## Settings
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `pawplay.askSpeedBeforeReplay` | on | Ask for a speed every time |
-| `pawplay.defaultSpeed` | `1` | Speed when not asking |
-| `pawplay.countdownSeconds` | `3` | Countdown before playback (time to start OBS) |
-| `pawplay.maxPauseMs` | `1500` | Shorten long pauses in recordings (`0` keeps them) |
-| `pawplay.recordingsFolder` | default | Where recordings are saved |
-| `pawplay.showStatusBar` | on | Show the status bar button |
-| `pawplay.auto.wordsPerMinute` | `75` | Fake typist's speed at 1x |
-| `pawplay.auto.typos` | `0.04` | Chance of a typo per word |
-| `pawplay.auto.fixMistakes` | `0.12` | Chance of a forgotten `;` that gets fixed |
-| `pawplay.auto.autocomplete` | `0.7` | How often long names get autocompleted |
-| `pawplay.auto.hopAround` | `0.35` | How much it jumps around (`0` = top to bottom) |
-| `pawplay.auto.randomSeed` | on | A different run every time |
+Everything in the sidebar is a normal VS Code setting too (search **Pawplay** in Settings). Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> starts and stops recording from anywhere.
 
 <a id="faq"></a>
 ## FAQ
@@ -98,8 +94,8 @@ If you type in the replay file while it plays, Pawplay stops cleanly instead of 
 **Does it record anything outside VS Code?**
 No. It only records edits and cursor moves in files open in VS Code, and only while the red **● Rec** button is showing. Recordings are stored locally.
 
-**Can I make the editor look cleaner for videos?**
-Yes. Try Zen Mode (<kbd>Ctrl</kbd>+<kbd>K</kbd> <kbd>Z</kbd>), hide the minimap, and turn up the font size before you replay.
+**Why WebM and not always MP4?**
+VS Code's built-in browser engine can't always encode MP4. Pawplay offers MP4 when it can. WebM plays everywhere that matters (YouTube, Discord, browsers, VLC, most editors).
 
 **Which languages does auto-replay work with?**
 All of them. It understands brace languages (C#, Java, JS/TS, C/C++, Go, Rust…) and indentation languages (Python, YAML), and anything else gets typed sensibly too.

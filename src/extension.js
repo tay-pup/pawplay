@@ -1,26 +1,46 @@
 'use strict';
 const vscode = require('vscode');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Recorder } = require('./recorder');
 const { Player, fmt } = require('./player');
-const { generate } = require('./generator');
+const { generate, generateInsertion } = require('./generator');
+const { Library, validate } = require('./library');
+const { playerHtml, sidebarHtml } = require('./webviews');
 
 const SPEEDS = [1, 2, 3, 5, 10, 25, 50, 100, 250];
+const SETTING_KEYS = [
+  'playIn', 'maxPauseMs', 'countdownSeconds', 'defaultSpeed', 'askSpeedBeforeReplay',
+  'record.scope', 'record.cursor', 'record.openPlayerAfter',
+  'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed',
+  'export.format', 'export.resolution', 'export.fps', 'export.speed',
+  'view.theme', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.watermark'
+];
 
-let recorder, player, recItem, playItem, speedItem, stopItem, timer, storageDir, lastTape;
+let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;
+let busy = null; // { label, pct }
+const panels = new Map(); // library id -> panel
 
-function cfg() { return vscode.workspace.getConfiguration('pawplay'); }
+const cfg = () => vscode.workspace.getConfiguration('pawplay');
+function settingsSnapshot() { const c = cfg(); const o = {}; for (const k of SETTING_KEYS) o[k] = c.get(k); return o; }
 
 function activate(context) {
+  ctx = context;
   recorder = new Recorder();
-  player = new Player(updateUi);
-  recorder.ignore = (doc) => player.owns(doc);
+  editorPlayer = new Player(updateUi);
+  recorder.ignore = (doc) => editorPlayer.owns(doc);
 
-  const configured = cfg().get('recordingsFolder');
-  storageDir = configured && configured.trim() ? configured.trim() : path.join(context.globalStorageUri.fsPath, 'recordings');
-  fs.mkdirSync(storageDir, { recursive: true });
+  const configured = (cfg().get('recordingsFolder') || '').trim();
+  library = new Library(configured || path.join(context.globalStorageUri.fsPath, 'recordings'));
 
+  // sidebar
+  sidebar = new SidebarProvider();
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider('pawplay.sidebar', sidebar, { webviewOptions: { retainContextWhenHidden: true } }));
+  // .pawplay files open straight into the player
+  context.subscriptions.push(vscode.window.registerCustomEditorProvider('pawplay.player', new PawplayFileEditor(), { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }));
+
+  // status bar
   recItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);
   playItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 999);
   speedItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 998);
@@ -33,22 +53,322 @@ function activate(context) {
   context.subscriptions.push(recItem, playItem, speedItem, stopItem);
 
   const reg = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
-  reg('pawplay.menu', menu);
-  reg('pawplay.toggleRecording', toggleRecording);
-  reg('pawplay.startRecording', () => { if (!recorder.active) toggleRecording(); });
-  reg('pawplay.stopRecording', () => { if (recorder.active) toggleRecording(); });
-  reg('pawplay.replayLast', replayLast);
-  reg('pawplay.replayRecording', pickRecording);
-  reg('pawplay.autoReplay', autoReplay);
-  reg('pawplay.pauseResume', () => player.togglePause());
-  reg('pawplay.stop', () => player.stop());
-  reg('pawplay.changeSpeed', async () => { const s = await askSpeed(player.playing ? player.speed : undefined, true); if (s) player.setSpeed(s); });
-  reg('pawplay.faster', () => player.setSpeed(step(player.speed, 1)));
-  reg('pawplay.slower', () => player.setSpeed(step(player.speed, -1)));
-  reg('pawplay.openRecordingsFolder', () => vscode.env.openExternal(vscode.Uri.file(storageDir)));
+  reg('pawplay.menu', () => vscode.commands.executeCommand('workbench.view.extension.pawplay'));
+  reg('pawplay.toggleRecording', () => (recorder.active ? stopRecording() : startRecording()));
+  reg('pawplay.startRecording', () => startRecording());
+  reg('pawplay.stopRecording', () => stopRecording());
+  reg('pawplay.pauseRecording', () => { recorder.paused ? recorder.resume() : recorder.pause(); refresh(); });
+  reg('pawplay.replayLast', () => { const first = library.list(cfg().get('maxPauseMs')).find(Boolean); if (first) openItem(first.id); else vscode.window.showInformationMessage('Pawplay: no recordings yet.'); });
+  reg('pawplay.replayRecording', () => vscode.commands.executeCommand('workbench.view.extension.pawplay'));
+  reg('pawplay.autoReplay', (uri, uris) => autoType(uri, uris));
+  reg('pawplay.autoReplaySelection', () => autoTypeSelection());
+  reg('pawplay.pauseResume', () => editorPlayer.togglePause());
+  reg('pawplay.stop', () => editorPlayer.stop());
+  reg('pawplay.changeSpeed', async () => { const s = await askSpeed(editorPlayer.playing ? editorPlayer.speed : undefined, true); if (s) editorPlayer.setSpeed(s); });
+  reg('pawplay.faster', () => editorPlayer.setSpeed(step(editorPlayer.speed, 1)));
+  reg('pawplay.slower', () => editorPlayer.setSpeed(step(editorPlayer.speed, -1)));
+  reg('pawplay.openRecordingsFolder', () => vscode.env.openExternal(vscode.Uri.file(library.dir)));
+  reg('pawplay.importRecording', () => importRecording());
 
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('pawplay')) {
+      sidebar.post();
+      const settings = settingsSnapshot();
+      for (const p of panels.values()) p.webview.postMessage({ type: 'settings', settings });
+    }
+  }));
   updateUi();
 }
+
+// ---------- recording ----------
+
+function startRecording() {
+  if (editorPlayer.playing) { vscode.window.showWarningMessage('Pawplay: stop the replay before recording.'); return; }
+  if (recorder.active) return;
+  const scope = cfg().get('record.scope', 'all');
+  let picked = [];
+  if (scope === 'active') {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed) { vscode.window.showWarningMessage('Pawplay: open the file you want to record first.'); return; }
+    picked = [ed.document.uri.toString()];
+  } else if (scope === 'picked') {
+    picked = ctx.workspaceState.get('pawplay.picked', []);
+    if (!picked.length) { vscode.window.showWarningMessage('Pawplay: choose the files to record first.'); pickRecordFiles(); return; }
+  }
+  recorder.start({ scope, picked, cursor: cfg().get('record.cursor', true) });
+  timer = setInterval(refresh, 1000);
+  refresh();
+}
+
+async function stopRecording(discard) {
+  if (!recorder.active) return;
+  clearInterval(timer);
+  const tape = recorder.stop();
+  refresh();
+  if (discard) { vscode.window.showInformationMessage('Pawplay: recording discarded.'); return; }
+  if (!tape.events.some((e) => e.c)) { vscode.window.showInformationMessage('Pawplay: nothing was typed, so nothing was saved.'); return; }
+  const id = library.save(tape);
+  refresh();
+  if (cfg().get('record.openPlayerAfter', true)) openItem(id);
+  else vscode.window.showInformationMessage(`Pawplay: saved ${fmt(tape.duration)} of coding.`, 'Open player').then((a) => { if (a) openItem(id); });
+}
+
+async function pickRecordFiles() {
+  const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Record these files', defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
+  if (!uris) return;
+  await ctx.workspaceState.update('pawplay.picked', uris.map((u) => u.toString()));
+  await cfg().update('record.scope', 'picked', vscode.ConfigurationTarget.Global);
+  refresh();
+}
+
+// ---------- auto-type ----------
+
+function autoOpts() {
+  const c = cfg();
+  return {
+    seed: c.get('auto.randomSeed', true) ? Math.floor(Math.random() * 1e9) : 42,
+    wpm: c.get('auto.wordsPerMinute', 75),
+    typoRate: c.get('auto.typos', 0.04),
+    mistakeRate: c.get('auto.fixMistakes', 0.12),
+    autocomplete: c.get('auto.autocomplete', 0.7),
+    nonLinear: c.get('auto.hopAround', 0.35)
+  };
+}
+
+async function autoType(uri, uris) {
+  let targets = [];
+  if (Array.isArray(uris) && uris.length) targets = uris;
+  else if (uri instanceof vscode.Uri) targets = [uri];
+  else if (vscode.window.activeTextEditor) targets = [vscode.window.activeTextEditor.document.uri];
+  if (!targets.length) { vscode.window.showInformationMessage('Pawplay: open a file to auto-type it.'); return; }
+  const files = [], events = [];
+  let offset = 0;
+  for (const u of targets) {
+    let doc;
+    try { doc = await vscode.workspace.openTextDocument(u); } catch (_) { continue; }
+    if (editorPlayer.owns(doc) || !doc.getText().trim()) continue;
+    const id = files.length;
+    files.push({ id, name: path.basename(doc.uri.fsPath || doc.uri.path) || `file${id}.txt`, languageId: doc.languageId, eol: 'lf', initial: '' });
+    let evs;
+    try { evs = generate(doc.getText(), autoOpts()); } catch (e) { vscode.window.showErrorMessage(`Pawplay could not auto-type ${files[id].name}: ${e.message}`); return; }
+    for (const ev of evs) events.push(Object.assign({}, ev, { f: id, t: ev.t + offset }));
+    offset = (events.length ? events[events.length - 1].t : offset) + 1500;
+  }
+  if (!events.length) { vscode.window.showInformationMessage('Pawplay: there is nothing to type in that file.'); return; }
+  finishAuto({ version: 1, kind: 'auto', files, events, duration: events[events.length - 1].t });
+}
+
+async function autoTypeSelection() {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.selection.isEmpty) { vscode.window.showInformationMessage('Pawplay: select the code you want typed out (e.g. a whole method), then try again.'); return; }
+  const doc = ed.document;
+  const full = doc.getText();
+  const lfOffset = (off) => off - (full.slice(0, off).match(/\r/g) || []).length;
+  let start = lfOffset(doc.offsetAt(ed.selection.start));
+  let end = lfOffset(doc.offsetAt(ed.selection.end));
+  const lf = full.replace(/\r\n/g, '\n');
+  // widen to whole lines so it types like a person would
+  start = lf.lastIndexOf('\n', start - 1) + 1;
+  if (end > 0 && lf[end - 1] !== '\n') { const nl = lf.indexOf('\n', end); end = nl < 0 ? lf.length : nl + 1; }
+  let out;
+  try { out = generateInsertion(lf, start, end, autoOpts()); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); return; }
+  const name = path.basename(doc.uri.fsPath || doc.uri.path) || 'file.txt';
+  const tape = { version: 1, kind: 'auto', name: `Auto · ${name} (selection)`, files: [{ id: 0, name, languageId: doc.languageId, eol: 'lf', initial: out.initial }], events: out.events.map((e) => Object.assign({ f: 0 }, e)) };
+  // start with the cursor where the typing begins
+  tape.events.unshift({ t: 0, f: 0, s: [start, start] });
+  tape.events.forEach((e, i) => { if (i > 0) e.t += 600; });
+  tape.duration = tape.events[tape.events.length - 1].t;
+  finishAuto(tape);
+}
+
+function finishAuto(tape) {
+  const id = library.save(tape);
+  refresh();
+  openItem(id, { autoplay: true });
+}
+
+async function autoPick() {
+  const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Auto-type these files', defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
+  if (uris) autoType(undefined, uris);
+}
+
+// ---------- library actions ----------
+
+async function openItem(id, opts = {}) {
+  if (cfg().get('playIn', 'player') === 'editor' && !opts.autoExport) {
+    try { await playInEditor(library.load(id)); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); }
+    return;
+  }
+  openPlayer(id, opts);
+}
+
+function openPlayer(id, opts = {}) {
+  let tape;
+  try { tape = library.load(id); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); return; }
+  const existing = panels.get(id);
+  if (existing) {
+    existing.reveal();
+    if (opts.autoExport) existing.webview.postMessage({ type: 'export' });
+    return;
+  }
+  const panel = vscode.window.createWebviewPanel('pawplay.playerPanel', tape.name || 'Pawplay', vscode.ViewColumn.Active, {
+    enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')]
+  });
+  panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'assets', 'icon.png');
+  panels.set(id, panel);
+  panel.onDidDispose(() => panels.delete(id));
+  wirePlayer(panel, () => library.load(id), {
+    name: () => (library.list(cfg().get('maxPauseMs')).find((i) => i.id === id) || {}).name || tape.name,
+    saveTrim: (trim) => library.update(id, (t) => { if (trim) t.trim = trim; else delete t.trim; }),
+    opts
+  });
+}
+
+function wirePlayer(panel, loadTape, hooks) {
+  const webview = panel.webview;
+  webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')] };
+  webview.html = playerHtml(webview, ctx.extensionUri);
+  let first = true;
+  webview.onDidReceiveMessage(async (m) => {
+    const reply = (value) => webview.postMessage({ type: 'reply', id: m.id, value });
+    try {
+      switch (m.type) {
+        case 'ready': {
+          const tape = loadTape();
+          webview.postMessage({ type: 'load', tape, name: hooks.name(), settings: settingsSnapshot(), autoExport: first && hooks.opts.autoExport, autoplay: first && hooks.opts.autoplay });
+          first = false;
+          break;
+        }
+        case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
+        case 'trim': if (hooks.saveTrim) hooks.saveTrim(m.trim); break;
+        case 'pickPath': {
+          const base = (hooks.name() || 'pawplay').replace(/[\\/:*?"<>|·]+/g, '').replace(/\s+/g, ' ').trim() || 'pawplay';
+          const dir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || path.join(os.homedir(), 'Videos');
+          const filters = { webm: { 'WebM video': ['webm'] }, mp4: { 'MP4 video': ['mp4'] }, gif: { 'GIF': ['gif'] } }[m.ext];
+          const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(fs.existsSync(dir) ? dir : os.homedir(), `${base}.${m.ext}`)), filters, saveLabel: 'Export here' });
+          reply(uri ? uri.fsPath : null);
+          break;
+        }
+        case 'writeChunk': {
+          const buf = Buffer.from(m.data, 'base64');
+          if (m.index === 0) fs.writeFileSync(m.path, buf); else fs.appendFileSync(m.path, buf);
+          reply(true);
+          break;
+        }
+        case 'progress':
+          busy = m.pct >= 0 && m.pct < 1 ? { label: m.label || 'Exporting', pct: m.pct } : null;
+          sidebar.post();
+          break;
+        case 'exported': {
+          busy = null; sidebar.post();
+          const mb = (m.size / 1048576).toFixed(1);
+          vscode.window.showInformationMessage(`Pawplay: exported ${path.basename(m.path)} (${mb} MB).`, 'Open', 'Show in folder').then((a) => {
+            if (a === 'Open') vscode.env.openExternal(vscode.Uri.file(m.path));
+            if (a === 'Show in folder') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(m.path));
+          });
+          break;
+        }
+        case 'exportTape': await exportPawplay(loadTape(), hooks.name()); break;
+      }
+    } catch (e) {
+      if (m.id) reply(null);
+      vscode.window.showErrorMessage(`Pawplay: ${e.message}`);
+    }
+  });
+}
+
+async function exportPawplay(tape, name) {
+  const base = (name || 'recording').replace(/[\\/:*?"<>|·]+/g, '').replace(/\s+/g, ' ').trim() || 'recording';
+  const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), `${base}.pawplay`)), filters: { 'Pawplay recording': ['pawplay'] }, saveLabel: 'Save recording' });
+  if (!uri) return;
+  fs.writeFileSync(uri.fsPath, JSON.stringify(Object.assign({}, tape, { name })));
+  vscode.window.showInformationMessage(`Pawplay: saved ${path.basename(uri.fsPath)}. Anyone with Pawplay can open it.`, 'Show in folder').then((a) => { if (a) vscode.commands.executeCommand('revealFileInOS', uri); });
+}
+
+async function importRecording() {
+  const uris = await vscode.window.showOpenDialog({ canSelectMany: true, filters: { 'Pawplay recording': ['pawplay', 'json'] }, openLabel: 'Import' });
+  if (!uris) return;
+  let last;
+  for (const u of uris) { try { last = library.importFile(u.fsPath); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${path.basename(u.fsPath)}: ${e.message}`); } }
+  refresh();
+  if (last) openItem(last);
+}
+
+// ---------- sidebar ----------
+
+class SidebarProvider {
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')] };
+    view.webview.html = sidebarHtml(view.webview, ctx.extensionUri);
+    view.webview.onDidReceiveMessage(async (m) => {
+      try {
+        switch (m.type) {
+          case 'ready': this.post(); break;
+          case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
+          case 'recStart': startRecording(); break;
+          case 'recPause': recorder.pause(); refresh(); break;
+          case 'recResume': recorder.resume(); refresh(); break;
+          case 'recStop': stopRecording(); break;
+          case 'recDiscard': {
+            const a = await vscode.window.showWarningMessage('Throw away this recording?', { modal: true }, 'Discard');
+            if (a) stopRecording(true);
+            break;
+          }
+          case 'recPick': pickRecordFiles(); break;
+          case 'autoFile': autoType(); break;
+          case 'autoSelection': autoTypeSelection(); break;
+          case 'autoPick': autoPick(); break;
+          case 'open': openItem(m.id); break;
+          case 'export': openPlayer(m.id, { autoExport: true }); break;
+          case 'rename': {
+            const cur = library.list(cfg().get('maxPauseMs')).find((i) => i.id === m.id);
+            const name = await vscode.window.showInputBox({ prompt: 'Rename recording', value: cur ? cur.name : '' });
+            if (name && name.trim()) { library.update(m.id, (t) => { t.name = name.trim(); }); const p = panels.get(m.id); if (p) p.title = name.trim(); refresh(); }
+            break;
+          }
+          case 'delete': {
+            const cur = library.list(cfg().get('maxPauseMs')).find((i) => i.id === m.id);
+            const a = await vscode.window.showWarningMessage(`Delete "${cur ? cur.name : 'this recording'}"? This can't be undone.`, { modal: true }, 'Delete');
+            if (a) { library.remove(m.id); const p = panels.get(m.id); if (p) p.dispose(); refresh(); }
+            break;
+          }
+          case 'import': importRecording(); break;
+          case 'openFolder': vscode.env.openExternal(vscode.Uri.file(library.dir)); break;
+        }
+      } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); }
+    });
+  }
+
+  post() {
+    if (!this.view) return;
+    const picked = (ctx.workspaceState.get('pawplay.picked', []) || []).map((u) => path.basename(vscode.Uri.parse(u).fsPath));
+    this.view.webview.postMessage({
+      type: 'state',
+      state: {
+        settings: settingsSnapshot(),
+        library: library.list(cfg().get('maxPauseMs')),
+        picked,
+        busy,
+        rec: { active: recorder.active, paused: !!recorder.paused, elapsed: recorder.elapsed(), files: recorder.active ? recorder.files.length : 0 }
+      }
+    });
+  }
+}
+
+// ---------- .pawplay files ----------
+
+class PawplayFileEditor {
+  openCustomDocument(uri) { return { uri, dispose() {} }; }
+  resolveCustomEditor(document, panel) {
+    const load = () => validate(JSON.parse(fs.readFileSync(document.uri.fsPath, 'utf8')));
+    let name = path.basename(document.uri.fsPath).replace(/\.pawplay$/i, '');
+    try { name = load().name || name; } catch (_) { /* shown as error by the player */ }
+    wirePlayer(panel, load, { name: () => name, saveTrim: null, opts: {} });
+  }
+}
+
+// ---------- old "type into a real editor" playback ----------
 
 function step(speed, dir) {
   const i = SPEEDS.findIndex((s) => s >= speed);
@@ -56,213 +376,60 @@ function step(speed, dir) {
   return SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, idx + dir))];
 }
 
-function updateUi() {
-  vscode.commands.executeCommand('setContext', 'pawplay.playing', player.playing);
-  vscode.commands.executeCommand('setContext', 'pawplay.recording', recorder.active);
-  if (recorder.active) {
-    recItem.text = `$(record) Rec ${fmt(recorder.elapsed())}`;
-    recItem.tooltip = 'Pawplay is recording. Click to stop and save.';
-    recItem.command = 'pawplay.toggleRecording';
-    recItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-  } else {
-    recItem.text = '$(play-circle) Pawplay';
-    recItem.tooltip = 'Record, replay or auto-type your code';
-    recItem.command = 'pawplay.menu';
-    recItem.backgroundColor = undefined;
-  }
-  if (!player.playing && !recorder.active && !cfg().get('showStatusBar', true)) recItem.hide(); else recItem.show();
-
-  if (player.playing) {
-    if (player.countdown) playItem.text = `$(watch) Starting in ${player.countdown}…`;
-    else playItem.text = `${player.paused ? '$(debug-start) Paused' : '$(debug-pause)'} ${player.progress()}`;
-    playItem.tooltip = player.paused ? 'Resume' : 'Pause';
-    speedItem.text = `$(dashboard) ${player.speed}x`;
-    speedItem.tooltip = 'Change replay speed';
-    playItem.show(); speedItem.show(); stopItem.show();
-  } else {
-    playItem.hide(); speedItem.hide(); stopItem.hide();
-  }
-}
-
-async function menu() {
-  const items = [
-    recorder.active
-      ? { label: '$(debug-stop) Stop recording', id: 'rec' }
-      : { label: '$(record) Start recording', description: 'Capture everything you type from now on', id: 'rec' },
-    { label: '$(history) Replay last recording', id: 'last' },
-    { label: '$(list-unordered) Replay a recording…', id: 'pick' },
-    { label: '$(sparkle) Auto-replay this file', description: 'Fake a human typing the current file', id: 'auto' },
-    { label: '$(folder-opened) Open recordings folder', id: 'folder' }
-  ];
-  const pick = await vscode.window.showQuickPick(items, { title: 'Pawplay' });
-  if (!pick) return;
-  ({ rec: toggleRecording, last: replayLast, pick: pickRecording, auto: () => autoReplay(), folder: () => vscode.commands.executeCommand('pawplay.openRecordingsFolder') })[pick.id]();
-}
-
-function toggleRecording() {
-  if (player.playing) { vscode.window.showWarningMessage('Pawplay: stop the replay before recording.'); return; }
-  if (!recorder.active) {
-    recorder.start();
-    timer = setInterval(updateUi, 1000);
-    updateUi();
-    return;
-  }
-  clearInterval(timer);
-  const tape = recorder.stop();
-  updateUi();
-  if (!tape.events.length || !tape.events.some((e) => e.c)) {
-    vscode.window.showInformationMessage('Pawplay: nothing was typed, so nothing was saved.');
-    return;
-  }
-  const file = path.join(storageDir, `${tape.created.replace(/[:.]/g, '-').replace('T', '_').slice(0, 19)}.pawplay.json`);
-  fs.writeFileSync(file, JSON.stringify(tape));
-  lastTape = file;
-  const edits = tape.events.filter((e) => e.c).length;
-  vscode.window
-    .showInformationMessage(`Pawplay: saved ${fmt(tape.duration)} of coding (${edits} edits, ${tape.files.length} file${tape.files.length === 1 ? '' : 's'}).`, 'Replay now', 'Show file')
-    .then((a) => {
-      if (a === 'Replay now') playTape(tape, 'recording');
-      if (a === 'Show file') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(file));
-    });
-}
-
-function listRecordings() {
-  try {
-    return fs.readdirSync(storageDir)
-      .filter((f) => f.endsWith('.pawplay.json'))
-      .map((f) => ({ file: path.join(storageDir, f), mtime: fs.statSync(path.join(storageDir, f)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime);
-  } catch (_) { return []; }
-}
-
-function loadTape(file) {
-  const tape = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!tape || !Array.isArray(tape.events) || !Array.isArray(tape.files)) throw new Error('This is not a Pawplay recording.');
-  return tape;
-}
-
-async function replayLast() {
-  const file = lastTape && fs.existsSync(lastTape) ? lastTape : (listRecordings()[0] || {}).file;
-  if (!file) { vscode.window.showInformationMessage('Pawplay: no recordings yet. Start one from the status bar.'); return; }
-  try { await playTape(loadTape(file), 'recording'); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); }
-}
-
-async function pickRecording() {
-  const recs = listRecordings();
-  const qp = vscode.window.createQuickPick();
-  qp.title = 'Replay a recording';
-  qp.placeholder = recs.length ? 'Pick a recording' : 'No recordings yet';
-  const del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete' };
-  const exp = { iconPath: new vscode.ThemeIcon('save-as'), tooltip: 'Save a copy…' };
-  const items = recs.map((r) => {
-    let detail = '';
-    try {
-      const t = loadTape(r.file);
-      detail = `${fmt(t.duration || 0)} · ${t.files.map((f) => f.name).join(', ')}`;
-    } catch (_) { detail = 'unreadable'; }
-    return { label: new Date(r.mtime).toLocaleString(), detail, file: r.file, buttons: [exp, del] };
-  });
-  items.push({ label: '$(folder-opened) Open a .pawplay.json file…', file: null, alwaysShow: true });
-  qp.items = items;
-  qp.onDidTriggerItemButton(async (e) => {
-    if (e.button === del) {
-      fs.unlinkSync(e.item.file);
-      qp.items = qp.items.filter((i) => i !== e.item);
-    } else {
-      const dest = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.basename(e.item.file)), filters: { 'Pawplay recording': ['json'] } });
-      if (dest) fs.copyFileSync(e.item.file, dest.fsPath);
-    }
-  });
-  qp.onDidAccept(async () => {
-    const item = qp.selectedItems[0];
-    qp.hide();
-    if (!item) return;
-    let file = item.file;
-    if (!file) {
-      const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Pawplay recording': ['json'] } });
-      if (!picked) return;
-      file = picked[0].fsPath;
-    }
-    try { await playTape(loadTape(file), 'recording'); } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); }
-  });
-  qp.onDidHide(() => qp.dispose());
-  qp.show();
-}
-
-async function autoReplay(uri, uris) {
-  let targets = [];
-  if (Array.isArray(uris) && uris.length) targets = uris;
-  else if (uri instanceof vscode.Uri) targets = [uri];
-  else if (vscode.window.activeTextEditor) targets = [vscode.window.activeTextEditor.document.uri];
-  if (!targets.length) { vscode.window.showInformationMessage('Pawplay: open a file to auto-replay it.'); return; }
-
-  const c = cfg();
-  const files = [];
-  const events = [];
-  let offset = 0;
-  for (const u of targets) {
-    let doc;
-    try { doc = await vscode.workspace.openTextDocument(u); } catch (_) { continue; }
-    if (player.owns(doc)) continue;
-    const id = files.length;
-    files.push({ id, name: path.basename(doc.uri.fsPath || doc.uri.path) || `file${id}.txt`, languageId: doc.languageId, eol: 'lf', initial: '' });
-    let evs;
-    try {
-      evs = generate(doc.getText(), {
-        seed: c.get('auto.randomSeed', true) ? Math.floor(Math.random() * 1e9) : 42,
-        wpm: c.get('auto.wordsPerMinute', 75),
-        typoRate: c.get('auto.typos', 0.04),
-        mistakeRate: c.get('auto.fixMistakes', 0.12),
-        autocomplete: c.get('auto.autocomplete', 0.7),
-        nonLinear: c.get('auto.hopAround', 0.35)
-      });
-    } catch (e) {
-      vscode.window.showErrorMessage(`Pawplay could not auto-replay ${files[id].name}: ${e.message}`);
-      return;
-    }
-    for (const ev of evs) events.push(Object.assign({}, ev, { f: id, t: ev.t + offset }));
-    offset = (events.length ? events[events.length - 1].t : offset) + 1500;
-  }
-  if (!events.length) { vscode.window.showInformationMessage('Pawplay: there is nothing to type in that file.'); return; }
-  await playTape({ version: 1, kind: 'auto', files, events, duration: events[events.length - 1].t }, 'auto');
-}
-
 async function askSpeed(current, live) {
   const def = current || cfg().get('defaultSpeed', 1);
   const items = SPEEDS.map((s) => ({ label: `${s}x`, value: s, description: s === def ? 'current' : undefined }));
   items.push({ label: 'Custom…', value: 0 });
-  const pick = await vscode.window.showQuickPick(items, { title: live ? 'Change replay speed' : 'Replay speed', placeHolder: 'How fast should it play? (1x is real time)' });
+  const pick = await vscode.window.showQuickPick(items, { title: live ? 'Change replay speed' : 'Replay speed' });
   if (!pick) return undefined;
   if (pick.value) return pick.value;
   const typed = await vscode.window.showInputBox({ prompt: 'Speed between 0.25 and 250', value: String(def), validateInput: (v) => (+v >= 0.25 && +v <= 250 ? null : 'Enter a number from 0.25 to 250') });
   return typed ? +typed : undefined;
 }
 
-async function playTape(tape, kind) {
-  if (player.playing) { vscode.window.showWarningMessage('Pawplay: a replay is already running.'); return; }
+async function playInEditor(tape) {
+  if (editorPlayer.playing) { vscode.window.showWarningMessage('Pawplay: a replay is already running.'); return; }
   if (recorder.active) { vscode.window.showWarningMessage('Pawplay: stop recording before replaying.'); return; }
   const c = cfg();
   const speed = c.get('askSpeedBeforeReplay', true) ? await askSpeed() : c.get('defaultSpeed', 1);
   if (!speed) return;
-  const result = await player.play(tape, {
-    speed,
-    countdown: c.get('countdownSeconds', 3),
-    maxIdle: kind === 'auto' ? 0 : c.get('maxPauseMs', 1500)
-  });
+  const result = await editorPlayer.play(tape, { speed, countdown: c.get('countdownSeconds', 3), maxIdle: c.get('maxPauseMs', 1500) });
   if (result.interrupted) vscode.window.showWarningMessage('Pawplay stopped because the replay file was edited by hand.');
-  else if (result.finished) {
-    vscode.window.showInformationMessage('Pawplay: replay finished.', 'Play again').then((a) => { if (a) playTape(tape, kind); });
+}
+
+// ---------- status bar ----------
+
+function refresh() { updateUi(); if (sidebar) sidebar.post(); }
+
+function updateUi() {
+  vscode.commands.executeCommand('setContext', 'pawplay.playing', editorPlayer.playing);
+  vscode.commands.executeCommand('setContext', 'pawplay.recording', recorder.active);
+  if (recorder.active) {
+    recItem.text = recorder.paused ? `$(debug-pause) Rec paused ${fmt(recorder.elapsed())}` : `$(record) Rec ${fmt(recorder.elapsed())}`;
+    recItem.tooltip = 'Pawplay is recording. Click to stop and save.';
+    recItem.command = 'pawplay.toggleRecording';
+    recItem.backgroundColor = new vscode.ThemeColor(recorder.paused ? 'statusBarItem.warningBackground' : 'statusBarItem.errorBackground');
+    recItem.show();
+  } else {
+    recItem.text = '$(play-circle) Pawplay';
+    recItem.tooltip = 'Open Pawplay';
+    recItem.command = 'pawplay.menu';
+    recItem.backgroundColor = undefined;
+    if (cfg().get('showStatusBar', true)) recItem.show(); else recItem.hide();
   }
+  if (editorPlayer.playing) {
+    playItem.text = editorPlayer.countdown ? `$(watch) Starting in ${editorPlayer.countdown}…` : `${editorPlayer.paused ? '$(debug-start) Paused' : '$(debug-pause)'} ${editorPlayer.progress()}`;
+    speedItem.text = `$(dashboard) ${editorPlayer.speed}x`;
+    playItem.show(); speedItem.show(); stopItem.show();
+  } else { playItem.hide(); speedItem.hide(); stopItem.hide(); }
 }
 
 function deactivate() {
   if (recorder && recorder.active) {
     const tape = recorder.stop();
-    if (tape && tape.events.some((e) => e.c)) {
-      try { fs.writeFileSync(path.join(storageDir, `${Date.now()}.pawplay.json`), JSON.stringify(tape)); } catch (_) { /* ignore */ }
-    }
+    if (tape && tape.events.some((e) => e.c)) { try { library.save(tape); } catch (_) { /* ignore */ } }
   }
-  if (player) player.stop();
+  if (editorPlayer) editorPlayer.stop();
 }
 
 module.exports = { activate, deactivate };

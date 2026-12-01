@@ -1,0 +1,42 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); overflow: hidden; }
+button { font: inherit; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+button.primary:hover { background: var(--vscode-button-hoverBackground); }
+button.icon { padding: 4px 6px; }
+button:disabled { opacity: .5; cursor: default; }
+select, input[type=range] { font: inherit; }
+select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); border-radius: 4px; padding: 3px 4px; }
+input[type=range] { accent-color: var(--vscode-button-background); }
+input[type=checkbox] { accent-color: var(--vscode-button-background); }
+header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.ttl { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.ttl .codicon { color: var(--vscode-button-background); font-size: 18px; }
+#title { font-weight: 600; font-size: 1.1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#meta { opacity: .65; white-space: nowrap; }
+#stage { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; padding: 10px; }
+#view { border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+#bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; }
+#time { font-variant-numeric: tabular-nums; min-width: 92px; opacity: .85; }
+.timeline { position: relative; flex: 1; display: flex; align-items: center; }
+.timeline input { width: 100%; position: relative; z-index: 1; }
+#trimband { position: absolute; top: 50%; height: 14px; transform: translateY(-50%); background: color-mix(in srgb, var(--vscode-button-background) 28%, transparent); border: 1px solid var(--vscode-button-background); border-radius: 4px; display: none; pointer-events: none; }
+.inline { display: inline-flex; align-items: center; gap: 4px; }
+#tools { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 4px 14px 12px; }
+.group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lbl { font-size: .8em; text-transform: uppercase; letter-spacing: .06em; opacity: .6; margin-right: 2px; }
+.muted { opacity: .7; }
+.check { display: inline-flex; align-items: center; gap: 4px; }
+dialog { color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; padding: 16px 18px; width: min(460px, 92vw); box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog h2 { margin: 0 0 12px; font-size: 1.15em; display: flex; align-items: center; gap: 8px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.grid label { display: flex; flex-direction: column; gap: 4px; font-size: .9em; }
+#exProgress { display: none; margin: 10px 0; }
+.track { height: 8px; border-radius: 4px; background: var(--vscode-progressBar-background, #0078d4); background: color-mix(in srgb, var(--vscode-progressBar-background, #0078d4) 20%, transparent); overflow: hidden; }
+#exBar { height: 100%; width: 0; background: var(--vscode-progressBar-background, #0078d4); transition: width .2s; }
+#exLabel { margin-top: 6px; font-size: .9em; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

@@ -1,0 +1,34 @@
+// Builds the real webview HTML with a fake VS Code API around it, for browser testing.
+const Module = require('module');
+const fake = require('../fake-vscode');
+fake.Uri.joinPath = (base, ...p) => ({ toString: () => '/' + p.join('/'), path: '/' + p.join('/') });
+Module._load = ((o) => function (r, ...a) { return r === 'vscode' ? fake : o.call(this, r, ...a); })(Module._load);
+const fs = require('fs');
+const path = require('path');
+const { playerHtml, sidebarHtml } = require('../../src/webviews');
+const { generate } = require('../../src/generator');
+const webview = { cspSource: "'self'", asWebviewUri: (u) => u.toString() };
+const ext = { path: '' };
+const vars = `<style>:root{--vscode-font-family:"Segoe UI",sans-serif;--vscode-font-size:13px;--vscode-foreground:#e1dff0;--vscode-editor-background:#2d2b55;--vscode-editor-foreground:#ffffff;--vscode-button-background:#fad000;--vscode-button-foreground:#2d2b55;--vscode-button-hoverBackground:#ffe04d;--vscode-button-secondaryBackground:#3b3870;--vscode-button-secondaryForeground:#ffffff;--vscode-button-secondaryHoverBackground:#4a4790;--vscode-dropdown-background:#1e1e3f;--vscode-dropdown-foreground:#fff;--vscode-dropdown-border:#4d4a8c;--vscode-sideBar-background:#222244;--vscode-sideBarSectionHeader-background:#2d2b55;--vscode-list-hoverBackground:#2d2b55;--vscode-progressBar-background:#fad000;--vscode-editorWidget-background:#222244;--vscode-panel-border:#1e1e3f;--vscode-editorLineNumber-foreground:#a599e9;--vscode-editorCursor-foreground:#fad000;--vscode-editor-selectionBackground:#b362ff55;--vscode-focusBorder:#fad000}body{background:var(--vscode-sideBar-background)}</style>`;
+const mock = (initMsg) => `<script>
+window.__msgs=[];window.__file=[];
+window.acquireVsCodeApi=()=>({postMessage(m){window.__msgs.push(m);
+  if(m.type==='ready'&&${JSON.stringify(!!initMsg)})setTimeout(()=>window.postMessage(window.__init,'*'),10);
+  if(m.type==='pickPath')setTimeout(()=>window.postMessage({type:'reply',id:m.id,value:'/tmp/out.'+m.ext},'*'),10);
+  if(m.type==='writeChunk'){window.__file[m.index]=m.data;setTimeout(()=>window.postMessage({type:'reply',id:m.id,value:true},'*'),1);}
+},setState(){},getState(){}});
+window.__init=${JSON.stringify(initMsg || null)};
+</script>`;
+const inject = (html, initMsg) => html.replace('<head>', '<head>' + vars + mock(initMsg)).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+
+const cs = fs.readFileSync(path.join(__dirname, '../fixtures/Program.cs'), 'utf8');
+const py = fs.readFileSync(path.join(__dirname, '../fixtures/app.py'), 'utf8');
+const e1 = generate(cs, { seed: 4 }).map((e) => ({ ...e, f: 0 }));
+const off = e1[e1.length - 1].t + 1500;
+const e2 = generate(py, { seed: 9 }).map((e) => ({ ...e, f: 1, t: e.t + off }));
+const tape = { version: 1, kind: 'auto', files: [{ id: 0, name: 'Program.cs', languageId: 'csharp', initial: '' }, { id: 1, name: 'app.py', languageId: 'python', initial: '' }], events: e1.concat(e2) };
+const settings = { maxPauseMs: 1500, 'view.theme': 'match', 'view.frame': 'window', 'view.fontSize': 30, 'view.lineNumbers': true, 'view.watermark': false, 'export.format': 'webm', 'export.resolution': '720', 'export.fps': 30, 'export.speed': 25 };
+fs.writeFileSync(path.join(__dirname, '../../player-test.html'), inject(playerHtml(webview, ext), { type: 'load', tape, name: 'Program.cs + app.py', settings }));
+const side = inject(sidebarHtml(webview, ext), null);
+fs.writeFileSync(path.join(__dirname, '../../sidebar-test.html'), side);
+console.log('events', tape.events.length);

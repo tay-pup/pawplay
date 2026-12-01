@@ -3,75 +3,444 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "preview": true,
   "license": "MIT",
-  "engines": { "vscode": "^1.82.0" },
-  "categories": ["Education", "Visualization", "Other"],
-  "keywords": ["replay", "record", "typing", "coding video", "screen recording", "tutorial", "typewriter", "playback", "demo", "youtube"],
-  "author": { "name": "tay_pup" },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Education",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "replay",
+    "record",
+    "typing",
+    "coding video",
+    "screen recording",
+    "tutorial",
+    "typewriter",
+    "playback",
+    "demo",
+    "youtube"
+  ],
+  "author": {
+    "name": "tay_pup"
+  },
   "icon": "assets/icon.png",
-  "galleryBanner": { "color": "#102A2E", "theme": "dark" },
+  "galleryBanner": {
+    "color": "#102A2E",
+    "theme": "dark"
+  },
   "homepage": "https://github.com/tay-pup/pawplay#readme",
-  "repository": { "type": "git", "url": "https://github.com/tay-pup/pawplay" },
-  "bugs": { "url": "https://github.com/tay-pup/pawplay/issues" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tay-pup/pawplay"
+  },
+  "bugs": {
+    "url": "https://github.com/tay-pup/pawplay/issues"
+  },
   "main": "./src/extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
-      { "command": "pawplay.menu", "title": "Open Menu", "category": "Pawplay" },
-      { "command": "pawplay.toggleRecording", "title": "Start / Stop Recording", "category": "Pawplay", "icon": "$(record)" },
-      { "command": "pawplay.startRecording", "title": "Start Recording", "category": "Pawplay" },
-      { "command": "pawplay.stopRecording", "title": "Stop Recording", "category": "Pawplay" },
-      { "command": "pawplay.replayLast", "title": "Replay Last Recording", "category": "Pawplay" },
-      { "command": "pawplay.replayRecording", "title": "Replay a Recording…", "category": "Pawplay" },
-      { "command": "pawplay.autoReplay", "title": "Auto-Replay (Fake Typing)", "category": "Pawplay", "icon": "$(sparkle)" },
-      { "command": "pawplay.pauseResume", "title": "Pause / Resume Replay", "category": "Pawplay" },
-      { "command": "pawplay.stop", "title": "Stop Replay", "category": "Pawplay" },
-      { "command": "pawplay.changeSpeed", "title": "Change Replay Speed", "category": "Pawplay" },
-      { "command": "pawplay.faster", "title": "Replay Faster", "category": "Pawplay" },
-      { "command": "pawplay.slower", "title": "Replay Slower", "category": "Pawplay" },
-      { "command": "pawplay.openRecordingsFolder", "title": "Open Recordings Folder", "category": "Pawplay" }
+      {
+        "command": "pawplay.menu",
+        "title": "Open Sidebar",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.toggleRecording",
+        "title": "Start / Stop Recording",
+        "category": "Pawplay",
+        "icon": "$(record)"
+      },
+      {
+        "command": "pawplay.startRecording",
+        "title": "Start Recording",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.stopRecording",
+        "title": "Stop Recording",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.pauseRecording",
+        "title": "Pause / Resume Recording",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.replayLast",
+        "title": "Open Last Recording",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.autoReplay",
+        "title": "Auto-Type (Fake Typing)",
+        "category": "Pawplay",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "pawplay.pauseResume",
+        "title": "Pause / Resume Replay",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.stop",
+        "title": "Stop Replay",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.changeSpeed",
+        "title": "Change Replay Speed",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.faster",
+        "title": "Replay Faster",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.slower",
+        "title": "Replay Slower",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.openRecordingsFolder",
+        "title": "Open Recordings Folder",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.autoReplaySelection",
+        "title": "Auto-Type Selection",
+        "category": "Pawplay",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "pawplay.importRecording",
+        "title": "Open a .pawplay Recording…",
+        "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.replayRecording",
+        "title": "Show Recordings",
+        "category": "Pawplay"
+      }
     ],
     "menus": {
       "commandPalette": [
-        { "command": "pawplay.startRecording", "when": "!pawplay.recording" },
-        { "command": "pawplay.stopRecording", "when": "pawplay.recording" },
-        { "command": "pawplay.pauseResume", "when": "pawplay.playing" },
-        { "command": "pawplay.stop", "when": "pawplay.playing" },
-        { "command": "pawplay.faster", "when": "pawplay.playing" },
-        { "command": "pawplay.slower", "when": "pawplay.playing" }
+        {
+          "command": "pawplay.startRecording",
+          "when": "!pawplay.recording"
+        },
+        {
+          "command": "pawplay.stopRecording",
+          "when": "pawplay.recording"
+        },
+        {
+          "command": "pawplay.pauseResume",
+          "when": "pawplay.playing"
+        },
+        {
+          "command": "pawplay.stop",
+          "when": "pawplay.playing"
+        },
+        {
+          "command": "pawplay.faster",
+          "when": "pawplay.playing"
+        },
+        {
+          "command": "pawplay.slower",
+          "when": "pawplay.playing"
+        },
+        {
+          "command": "pawplay.pauseRecording",
+          "when": "pawplay.recording"
+        }
       ],
       "explorer/context": [
-        { "command": "pawplay.autoReplay", "when": "!explorerResourceIsFolder", "group": "pawplay@1" }
+        {
+          "command": "pawplay.autoReplay",
+          "when": "!explorerResourceIsFolder",
+          "group": "pawplay@1"
+        }
       ],
       "editor/context": [
-        { "command": "pawplay.autoReplay", "when": "!pawplay.playing", "group": "pawplay@1" }
+        {
+          "command": "pawplay.autoReplay",
+          "when": "!pawplay.playing && editorHasSelection == false",
+          "group": "pawplay@1"
+        },
+        {
+          "command": "pawplay.autoReplaySelection",
+          "when": "!pawplay.playing && editorHasSelection",
+          "group": "pawplay@1"
+        }
       ]
     },
     "keybindings": [
-      { "command": "pawplay.toggleRecording", "key": "ctrl+alt+shift+r", "mac": "cmd+alt+shift+r" },
-      { "command": "pawplay.stop", "key": "escape", "when": "pawplay.playing" },
-      { "command": "pawplay.pauseResume", "key": "ctrl+alt+shift+space", "mac": "cmd+alt+shift+space", "when": "pawplay.playing" },
-      { "command": "pawplay.faster", "key": "ctrl+alt+shift+right", "mac": "cmd+alt+shift+right", "when": "pawplay.playing" },
-      { "command": "pawplay.slower", "key": "ctrl+alt+shift+left", "mac": "cmd+alt+shift+left", "when": "pawplay.playing" }
+      {
+        "command": "pawplay.toggleRecording",
+        "key": "ctrl+alt+shift+r",
+        "mac": "cmd+alt+shift+r"
+      },
+      {
+        "command": "pawplay.stop",
+        "key": "escape",
+        "when": "pawplay.playing"
+      },
+      {
+        "command": "pawplay.pauseResume",
+        "key": "ctrl+alt+shift+space",
+        "mac": "cmd+alt+shift+space",
+        "when": "pawplay.playing"
+      },
+      {
+        "command": "pawplay.faster",
+        "key": "ctrl+alt+shift+right",
+        "mac": "cmd+alt+shift+right",
+        "when": "pawplay.playing"
+      },
+      {
+        "command": "pawplay.slower",
+        "key": "ctrl+alt+shift+left",
+        "mac": "cmd+alt+shift+left",
+        "when": "pawplay.playing"
+      }
     ],
     "configuration": {
       "title": "Pawplay",
       "properties": {
-        "pawplay.askSpeedBeforeReplay": { "type": "boolean", "default": true, "description": "Ask for a speed every time a replay starts." },
-        "pawplay.defaultSpeed": { "type": "number", "default": 1, "minimum": 0.25, "maximum": 250, "description": "Speed used when not asking (1 = real time)." },
-        "pawplay.countdownSeconds": { "type": "number", "default": 3, "minimum": 0, "maximum": 10, "description": "Countdown before a replay starts, so you can hit record in OBS." },
-        "pawplay.maxPauseMs": { "type": "number", "default": 1500, "minimum": 0, "markdownDescription": "Long pauses in a recording are shortened to this many milliseconds. `0` keeps every pause." },
-        "pawplay.showStatusBar": { "type": "boolean", "default": true, "description": "Show the Pawplay button in the status bar." },
-        "pawplay.recordingsFolder": { "type": "string", "default": "", "description": "Where recordings are saved. Leave empty for the default location." },
-        "pawplay.auto.wordsPerMinute": { "type": "number", "default": 75, "minimum": 10, "maximum": 300, "description": "Auto-replay: typing speed of the fake typist at 1x." },
-        "pawplay.auto.typos": { "type": "number", "default": 0.04, "minimum": 0, "maximum": 0.5, "description": "Auto-replay: chance per word of a quick typo that gets backspaced." },
-        "pawplay.auto.fixMistakes": { "type": "number", "default": 0.12, "minimum": 0, "maximum": 1, "description": "Auto-replay: chance per line of forgetting a semicolon and going back to fix it." },
-        "pawplay.auto.autocomplete": { "type": "number", "default": 0.7, "minimum": 0, "maximum": 1, "description": "Auto-replay: chance of 'accepting a suggestion' for long names already in the file." },
-        "pawplay.auto.hopAround": { "type": "number", "default": 0.35, "minimum": 0, "maximum": 1, "description": "Auto-replay: how much it jumps around the file instead of writing top to bottom (0 = top to bottom)." },
-        "pawplay.auto.randomSeed": { "type": "boolean", "default": true, "description": "Auto-replay: make every run different. Turn off to get the same run every time." }
+        "pawplay.askSpeedBeforeReplay": {
+          "type": "boolean",
+          "default": true,
+          "description": "Editor-tab replays: ask for a speed every time."
+        },
+        "pawplay.defaultSpeed": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0.25,
+          "maximum": 250,
+          "description": "Editor-tab replays: speed used when not asking."
+        },
+        "pawplay.countdownSeconds": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Countdown before an editor-tab replay starts, so you can hit record in OBS."
+        },
+        "pawplay.maxPauseMs": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 0,
+          "markdownDescription": "Long pauses in a recording are shortened to this many milliseconds. `0` keeps every pause."
+        },
+        "pawplay.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Pawplay button in the status bar."
+        },
+        "pawplay.recordingsFolder": {
+          "type": "string",
+          "default": "",
+          "description": "Where recordings are saved. Leave empty for the default location."
+        },
+        "pawplay.auto.wordsPerMinute": {
+          "type": "number",
+          "default": 75,
+          "minimum": 10,
+          "maximum": 300,
+          "description": "Auto-replay: typing speed of the fake typist at 1x."
+        },
+        "pawplay.auto.typos": {
+          "type": "number",
+          "default": 0.04,
+          "minimum": 0,
+          "maximum": 0.5,
+          "description": "Auto-replay: chance per word of a quick typo that gets backspaced."
+        },
+        "pawplay.auto.fixMistakes": {
+          "type": "number",
+          "default": 0.12,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Auto-replay: chance per line of forgetting a semicolon and going back to fix it."
+        },
+        "pawplay.auto.autocomplete": {
+          "type": "number",
+          "default": 0.7,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Auto-replay: chance of 'accepting a suggestion' for long names already in the file."
+        },
+        "pawplay.auto.hopAround": {
+          "type": "number",
+          "default": 0.35,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Auto-replay: how much it jumps around the file instead of writing top to bottom (0 = top to bottom)."
+        },
+        "pawplay.auto.randomSeed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Auto-replay: make every run different. Turn off to get the same run every time."
+        },
+        "pawplay.playIn": {
+          "type": "string",
+          "enum": [
+            "player",
+            "editor"
+          ],
+          "enumDescriptions": [
+            "The Pawplay player: timeline, clips, themes and export",
+            "Types into a copy of the file in a real editor tab"
+          ],
+          "default": "player",
+          "description": "Where recordings open."
+        },
+        "pawplay.record.scope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "active",
+            "picked"
+          ],
+          "enumDescriptions": [
+            "Every file you edit",
+            "Only the file you're in when you press record",
+            "Only the files you choose"
+          ],
+          "default": "all",
+          "description": "Which files get recorded."
+        },
+        "pawplay.record.cursor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record cursor moves and selections, not just typing."
+        },
+        "pawplay.record.openPlayerAfter": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the player as soon as you stop recording."
+        },
+        "pawplay.export.format": {
+          "type": "string",
+          "enum": [
+            "webm",
+            "mp4",
+            "gif",
+            "pawplay"
+          ],
+          "default": "webm",
+          "description": "Default export format. MP4 only works where VS Code supports H.264 encoding."
+        },
+        "pawplay.export.resolution": {
+          "type": "string",
+          "enum": [
+            "480",
+            "720",
+            "1080",
+            "1440"
+          ],
+          "default": "1080",
+          "description": "Default export resolution (16:9)."
+        },
+        "pawplay.export.fps": {
+          "type": "number",
+          "enum": [
+            30,
+            60
+          ],
+          "default": 30,
+          "description": "Default export frame rate. GIFs top out at 50."
+        },
+        "pawplay.export.speed": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0.25,
+          "maximum": 250,
+          "description": "Default speed for the player and exports."
+        },
+        "pawplay.view.theme": {
+          "type": "string",
+          "enum": [
+            "match",
+            "dark-modern",
+            "shades-of-purple",
+            "light-modern",
+            "pawplay-lagoon",
+            "pawmark-pink"
+          ],
+          "default": "match",
+          "description": "Look of the player and exported videos."
+        },
+        "pawplay.view.frame": {
+          "type": "string",
+          "enum": [
+            "window",
+            "full"
+          ],
+          "enumDescriptions": [
+            "A window with traffic-light buttons on a soft backdrop",
+            "The editor fills the whole frame"
+          ],
+          "default": "window",
+          "description": "Frame style for the player and exports."
+        },
+        "pawplay.view.fontSize": {
+          "type": "number",
+          "default": 30,
+          "minimum": 16,
+          "maximum": 56,
+          "description": "Code size in the player and exports (measured at 1080p)."
+        },
+        "pawplay.view.lineNumbers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show line numbers in the player and exports."
+        },
+        "pawplay.view.watermark": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add a small Pawplay mark in the corner of exports."
+        }
       }
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pawplay",
+          "title": "Pawplay",
+          "icon": "assets/activityBar.svg"
+        }
+      ]
+    },
+    "views": {
+      "pawplay": [
+        {
+          "type": "webview",
+          "id": "pawplay.sidebar",
+          "name": "Pawplay"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "pawplay.player",
+        "displayName": "Pawplay Player",
+        "selector": [
+          {
+            "filenamePattern": "*.pawplay"
+          }
+        ],
+        "priority": "default"
+      }
+    ]
   }
 }

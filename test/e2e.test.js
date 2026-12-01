@@ -52,6 +52,38 @@ async function userTypes(doc, steps, r) {
     const ok = res.finished && outA.getText() === a.getText() && outB.getText() === b.getText();
     if (!ok) { fails++; console.log('RECORD/REPLAY MISMATCH seed', seed, JSON.stringify(outA.getText()), JSON.stringify(a.getText())); }
   }
+  // 1b) pause / resume: edits made while paused become a clean cut, replay still ends exactly right
+  for (let seed = 21; seed <= 30; seed++) {
+    const r = rnd(seed);
+    const a = workspace._addDoc(`P${seed}.cs`, 'class P\n{\n}\n', 'csharp');
+    const b = workspace._addDoc(`q${seed}.txt`, 'notes\n', 'plaintext');
+    const rec = new Recorder();
+    rec.start({ scope: seed % 2 ? 'all' : 'picked', picked: [a.uri.toString(), b.uri.toString()] });
+    await userTypes(a, 20, r);
+    rec.pause();
+    await userTypes(a, 15, r);
+    await userTypes(b, 10, r);
+    rec.resume();
+    await userTypes(b, 10, r);
+    await userTypes(a, 10, r);
+    rec.pause();
+    await userTypes(a, 5, r);
+    const tape = JSON.parse(JSON.stringify(rec.stop()));
+    const player = new Player(() => {});
+    await player.play(tape, { speed: 250, countdown: 0, maxIdle: 50 });
+    const outA = player.docs[tape.files.findIndex((f) => f.name === `P${seed}.cs`)];
+    const outB = player.docs[tape.files.findIndex((f) => f.name === `q${seed}.txt`)];
+    if (outA.getText() !== a.getText() || outB.getText() !== b.getText()) { fails++; console.log('PAUSE MISMATCH seed', seed); }
+  }
+  // 1c) scope: files outside the picked set are never recorded
+  {
+    const a = workspace._addDoc('in.txt', 'x\n'); const b = workspace._addDoc('out.txt', 'y\n');
+    const rec = new Recorder();
+    rec.start({ scope: 'picked', picked: [a.uri.toString()] });
+    await userTypes(a, 5, rnd(3)); await userTypes(b, 5, rnd(4));
+    const tape = rec.stop();
+    if (tape.files.some((f) => f.name === 'out.txt')) { fails++; console.log('scope leak'); }
+  }
   // 2) auto replay of fixtures through the player (CRLF fixture included)
   for (const f of fs.readdirSync(path.join(__dirname, 'fixtures'))) {
     const want = fs.readFileSync(path.join(__dirname, 'fixtures', f), 'utf8').replace(/\r\n/g, '\n');
@@ -73,6 +105,6 @@ async function userTypes(doc, steps, r) {
     const res = await p;
     if (!res.interrupted) { fails++; console.log('did not detect manual edit'); }
   }
-  console.log(fails ? `FAILED ${fails}` : 'e2e ok: 15 record/replay runs, all fixtures auto-replayed, manual edit detected');
+  console.log(fails ? `FAILED ${fails}` : 'e2e ok: record/replay, pause/resume cuts, scope, auto-replay, manual edit detection');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

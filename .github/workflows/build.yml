@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 20
       - name: Test
-        run: node test/generator.test.js && node test/e2e.test.js
+        run: node test/generator.test.js && node test/e2e.test.js && node test/tape.test.mjs
       - name: Package
         run: npx --yes @vscode/vsce package --no-dependencies
       - uses: actions/upload-artifact@v4

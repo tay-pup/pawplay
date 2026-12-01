@@ -1,0 +1,298 @@
+// Draws one frame of a Pawplay replay onto a canvas. Shared by the live player and exports,
+// so what you preview is exactly what you export.
+import { tokenizeLine, langFor } from './highlight.js';
+
+export const THEMES = {
+  'dark-modern': {
+    label: 'Dark Modern', dark: true,
+    outer: ['#14161c', '#20242e'], bg: '#1f1f1f', title: '#181818', tabActive: '#1f1f1f', tabIdle: '#181818', border: '#2b2b2b',
+    fg: '#cccccc', gutter: '#6e7681', gutterActive: '#cccccc', lineHi: 'rgba(255,255,255,0.04)', sel: 'rgba(38,79,120,0.85)', cursor: '#aeafad', accent: '#0078d4',
+    tok: { kw: '#569cd6', ctrl: '#c586c0', str: '#ce9178', num: '#b5cea8', com: '#6a9955', type: '#4ec9b0', fn: '#dcdcaa', tag: '#569cd6', attr: '#9cdcfe', punct: '#cccccc', plain: '#9cdcfe', head: '#569cd6', bold: '#cccccc' }
+  },
+  'shades-of-purple': {
+    label: 'Shades of Purple', dark: true,
+    outer: ['#1e1e3f', '#2d2b55'], bg: '#2d2b55', title: '#1e1e3f', tabActive: '#2d2b55', tabIdle: '#222244', border: '#1e1e3f',
+    fg: '#ffffff', gutter: '#a599e9', gutterActive: '#ffffff', lineHi: 'rgba(30,30,63,0.6)', sel: 'rgba(179,98,255,0.35)', cursor: '#fad000', accent: '#fad000',
+    tok: { kw: '#ff9d00', ctrl: '#ff9d00', str: '#a5ff90', num: '#ff628c', com: '#b362ff', type: '#80ffbb', fn: '#fad000', tag: '#9effff', attr: '#fad000', punct: '#e1efff', plain: '#9effff', head: '#fad000', bold: '#ff9d00' }
+  },
+  'light-modern': {
+    label: 'Light Modern', dark: false,
+    outer: ['#dfe6ee', '#f4f7fa'], bg: '#ffffff', title: '#f8f8f8', tabActive: '#ffffff', tabIdle: '#f3f3f3', border: '#e5e5e5',
+    fg: '#3b3b3b', gutter: '#6e7781', gutterActive: '#171184', lineHi: 'rgba(0,0,0,0.035)', sel: 'rgba(173,214,255,0.9)', cursor: '#000000', accent: '#005fb8',
+    tok: { kw: '#0000ff', ctrl: '#af00db', str: '#a31515', num: '#098658', com: '#008000', type: '#267f99', fn: '#795e26', tag: '#800000', attr: '#e50000', punct: '#3b3b3b', plain: '#001080', head: '#0000ff', bold: '#3b3b3b' }
+  },
+  'pawplay-lagoon': {
+    label: 'Pawplay Lagoon', dark: true,
+    outer: ['#0a1d20', '#123338'], bg: '#102a2e', title: '#0c2225', tabActive: '#102a2e', tabIdle: '#0c2225', border: '#0a1d20',
+    fg: '#e6fffb', gutter: '#4f8a85', gutterActive: '#9ff5e6', lineHi: 'rgba(33,199,180,0.07)', sel: 'rgba(33,199,180,0.3)', cursor: '#21c7b4', accent: '#21c7b4',
+    tok: { kw: '#21c7b4', ctrl: '#ff8fc0', str: '#ffd27f', num: '#ff9e7a', com: '#5d8f8a', type: '#9ff5e6', fn: '#7fd4ff', tag: '#21c7b4', attr: '#9ff5e6', punct: '#bfe9e3', plain: '#e6fffb', head: '#21c7b4', bold: '#ffd27f' }
+  },
+  'pawmark-pink': {
+    label: 'Pawmark Pink', dark: true,
+    outer: ['#1a1220', '#2a1a2f'], bg: '#1e1b2e', title: '#17141f', tabActive: '#1e1b2e', tabIdle: '#17141f', border: '#130f1a',
+    fg: '#fff7fb', gutter: '#7f6f95', gutterActive: '#ff5fa2', lineHi: 'rgba(255,95,162,0.06)', sel: 'rgba(255,95,162,0.28)', cursor: '#ff5fa2', accent: '#ff5fa2',
+    tok: { kw: '#ff5fa2', ctrl: '#ff8fc0', str: '#b69cff', num: '#ffb86b', com: '#6f6585', type: '#7ee0ff', fn: '#ffd166', tag: '#ff5fa2', attr: '#b69cff', punct: '#d8cfe6', plain: '#fff7fb', head: '#ff5fa2', bold: '#ffd166' }
+  }
+};
+
+// "Match VS Code": take background/foreground from the editor, tokens from the closest built-in theme
+export function matchTheme(css) {
+  const get = (n, d) => (css.getPropertyValue(n) || '').trim() || d;
+  const bg = get('--vscode-editor-background', '#1f1f1f');
+  const dark = luminance(bg) < 0.5;
+  const base = dark ? THEMES['dark-modern'] : THEMES['light-modern'];
+  return Object.assign({}, base, {
+    label: 'Match VS Code',
+    bg,
+    tabActive: bg,
+    fg: get('--vscode-editor-foreground', base.fg),
+    title: get('--vscode-editorGroupHeader-tabsBackground', base.title),
+    tabIdle: get('--vscode-tab-inactiveBackground', base.tabIdle),
+    gutter: get('--vscode-editorLineNumber-foreground', base.gutter),
+    gutterActive: get('--vscode-editorLineNumber-activeForeground', base.gutterActive),
+    cursor: get('--vscode-editorCursor-foreground', base.cursor),
+    sel: get('--vscode-editor-selectionBackground', base.sel),
+    accent: get('--vscode-focusBorder', base.accent),
+    outer: dark ? [shade(bg, -0.35), shade(bg, -0.1)] : [shade(bg, -0.08), shade(bg, -0.02)]
+  });
+}
+
+function hexToRgb(h) {
+  const m = /^#?([\da-f]{6}|[\da-f]{3})/i.exec(h || '');
+  if (!m) return [30, 30, 30];
+  const v = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16));
+}
+function luminance(h) { const [r, g, b] = hexToRgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
+function shade(h, amt) { const c = hexToRgb(h).map((v) => Math.max(0, Math.min(255, Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt)))); return `rgb(${c.join(',')})`; }
+
+const FONT_STACK = '"Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
+const UI_STACK = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
+
+export class Renderer {
+  constructor() {
+    this.cache = new Map(); // file index -> {version, states}
+    this.cams = new Map();  // file index -> {y, x}
+    this.lastActive = -1;
+  }
+
+  resetCamera() { this.cams.clear(); this.lastActive = -1; }
+
+  lineStates(model, f, lines, lang) {
+    const c = this.cache.get(f);
+    if (c && c.version === model.versions[f] && c.text === model.texts[f]) return c.states;
+    const states = new Array(lines.length);
+    let st = null;
+    for (let i = 0; i < lines.length; i++) {
+      states[i] = st;
+      // only carry multi-line state; tokenizing everything is cheap enough per change
+      if (st || lines[i].includes('/*') || lines[i].includes('"""') || lines[i].includes("'''") || lines[i].includes('<!--') || lines[i].includes('```')) {
+        st = tokenizeLine(lines[i], lang, st).state;
+      }
+    }
+    this.cache.set(f, { version: model.versions[f], text: model.texts[f], states });
+    return states;
+  }
+
+  // dt: seconds since last frame (for smooth scrolling); clock: ms for cursor blinking
+  draw(ctx, W, H, model, theme, opts, dt, clock) {
+    const s = H / 1080;
+    const frame = opts.frame || 'window';
+    const fontPx = Math.max(8, (opts.fontSize || 30) * s);
+    const lineH = Math.round(fontPx * 1.55);
+    ctx.save();
+    ctx.textBaseline = 'middle';
+
+    // background
+    let x0 = 0, y0 = 0, ww = W, wh = H, radius = 0;
+    if (frame === 'window') {
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, theme.outer[0]); g.addColorStop(1, theme.outer[1]);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const mx = Math.round(W * 0.055), my = Math.round(H * 0.075);
+      x0 = mx; y0 = my; ww = W - mx * 2; wh = H - my * 2; radius = Math.round(18 * s);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 60 * s; ctx.shadowOffsetY = 18 * s;
+      roundRect(ctx, x0, y0, ww, wh, radius); ctx.fillStyle = theme.bg; ctx.fill();
+      ctx.restore();
+      ctx.save(); roundRect(ctx, x0, y0, ww, wh, radius); ctx.clip();
+    } else {
+      ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+    }
+
+    // title / tab bar
+    const barH = Math.round((frame === 'window' ? 64 : 56) * s);
+    ctx.fillStyle = theme.title; ctx.fillRect(x0, y0, ww, barH);
+    let tx = x0 + Math.round(18 * s);
+    if (frame === 'window') {
+      ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => {
+        ctx.beginPath(); ctx.arc(x0 + Math.round((26 + i * 24) * s), y0 + barH / 2, 7.5 * s, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill();
+      });
+      tx = x0 + Math.round(108 * s);
+    }
+    if (opts.tabs !== false) {
+      ctx.font = `${Math.round(17 * s)}px ${UI_STACK}`;
+      for (const fi of model.openFiles()) {
+        const name = model.files[fi].name;
+        const tw = Math.round(ctx.measureText(name).width + 64 * s);
+        const active = fi === model.active;
+        ctx.fillStyle = active ? theme.tabActive : theme.tabIdle;
+        ctx.fillRect(tx, y0 + (frame === 'window' ? 10 * s : 0), tw, barH - (frame === 'window' ? 10 * s : 0));
+        if (active) { ctx.fillStyle = theme.accent; ctx.fillRect(tx, y0 + (frame === 'window' ? 10 * s : 0), tw, Math.max(1, 2.5 * s)); }
+        ctx.fillStyle = langColor(langFor(name, model.files[fi].languageId));
+        ctx.beginPath(); ctx.arc(tx + 22 * s, y0 + barH / 2 + (frame === 'window' ? 5 * s : 0), 5 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = active ? theme.fg : withAlpha(theme.fg, 0.55);
+        ctx.fillText(name, tx + 36 * s, y0 + barH / 2 + (frame === 'window' ? 5 * s : 0));
+        tx += tw + Math.round(2 * s);
+        if (tx > x0 + ww - 80 * s) break;
+      }
+    }
+    ctx.fillStyle = theme.border; ctx.fillRect(x0, y0 + barH, ww, Math.max(1, s));
+
+    // code area
+    const f = model.active;
+    const raw = model.texts[f] || '';
+    const lines = raw.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l).replace(/\t/g, '    '));
+    const lang = langFor(model.files[f].name, model.files[f].languageId);
+    const states = this.lineStates(model, f, lines, lang);
+    ctx.font = `${fontPx}px ${FONT_STACK}`;
+    const charW = ctx.measureText('M').width;
+
+    const cy0 = y0 + barH + Math.round(18 * s);
+    const ch = y0 + wh - cy0 - Math.round(18 * s);
+    const visible = Math.max(3, Math.floor(ch / lineH));
+    const digits = Math.max(2, String(lines.length).length);
+    const gutterW = opts.lineNumbers === false ? Math.round(24 * s) : Math.round(digits * charW + 56 * s);
+    const codeX = x0 + gutterW;
+    const codeW = ww - gutterW - Math.round(24 * s);
+    const visibleCols = Math.max(10, Math.floor(codeW / charW));
+
+    // cursor position (line/col) from the offset
+    const off = Math.min(model.sel[1], raw.length);
+    const before = raw.slice(0, off);
+    const curLine = (before.match(/\n/g) || []).length;
+    const lineStart = before.lastIndexOf('\n') + 1;
+    const curCol = raw.slice(lineStart, off).replace(/\r/g, '').replace(/\t/g, '    ').length;
+
+    // camera: keep the cursor comfortably in view, smoothly
+    let cam = this.cams.get(f);
+    if (!cam) { cam = { y: 0, x: 0, fresh: true }; this.cams.set(f, cam); }
+    const snap = cam.fresh;
+    cam.fresh = false;
+    const lo = cam.y + visible * 0.25, hi = cam.y + visible * 0.7;
+    let ty = cam.y;
+    if (curLine < lo) ty = curLine - visible * 0.25;
+    else if (curLine > hi) ty = curLine - visible * 0.7;
+    ty = Math.max(0, Math.min(ty, Math.max(0, lines.length - visible + 2)));
+    let tx2 = cam.x;
+    if (curCol > cam.x + visibleCols - 6) tx2 = curCol - visibleCols * 0.7;
+    else if (curCol < cam.x + 4) tx2 = Math.max(0, curCol - visibleCols * 0.3);
+    if (lines.every((l) => l.length < visibleCols - 2)) tx2 = 0;
+    const k = snap || dt <= 0 ? 1 : 1 - Math.exp(-dt * 9);
+    cam.y += (ty - cam.y) * k; cam.x += (tx2 - cam.x) * k;
+    if (Math.abs(cam.y - ty) < 0.002) cam.y = ty;
+    this.lastActive = f;
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0, cy0 - 4 * s, ww, ch + 8 * s); ctx.clip();
+    const first = Math.floor(cam.y);
+    const yOff = (cam.y - first) * lineH;
+    const xShift = cam.x * charW;
+
+    // selection
+    const [sa, sb] = [Math.min(model.sel[0], model.sel[1]), Math.max(model.sel[0], model.sel[1])];
+    const selRanges = sa !== sb ? lineRanges(raw, sa, sb) : null;
+
+    for (let r = 0; r <= visible + 1; r++) {
+      const li = first + r;
+      if (li >= lines.length) break;
+      const y = cy0 + r * lineH - yOff;
+      const mid = y + lineH / 2;
+      if (li === curLine) { ctx.fillStyle = theme.lineHi; ctx.fillRect(x0, y, ww, lineH); }
+      if (selRanges && selRanges[li]) {
+        const [c1, c2] = selRanges[li];
+        ctx.fillStyle = theme.sel;
+        ctx.fillRect(codeX + c1 * charW - xShift, y, Math.max(charW * 0.5, (c2 - c1) * charW), lineH);
+      }
+      if (opts.lineNumbers !== false) {
+        ctx.fillStyle = li === curLine ? theme.gutterActive : theme.gutter;
+        ctx.textAlign = 'right';
+        ctx.fillText(String(li + 1), codeX - 28 * s, mid);
+        ctx.textAlign = 'left';
+      }
+      // tokens
+      ctx.save();
+      ctx.beginPath(); ctx.rect(codeX - 2, y, codeW + 4, lineH); ctx.clip();
+      let col = 0;
+      const { tokens } = tokenizeLine(lines[li], lang, states[li]);
+      for (const [text, cls] of tokens) {
+        const x = codeX + col * charW - xShift;
+        if (x > codeX + codeW) break;
+        if (x + text.length * charW >= codeX - charW) {
+          ctx.fillStyle = theme.tok[cls] || theme.fg;
+          if (cls === 'head' || cls === 'bold') { ctx.font = `bold ${fontPx}px ${FONT_STACK}`; }
+          if (cls === 'com') ctx.font = `italic ${fontPx}px ${FONT_STACK}`;
+          // draw char by char so the grid stays exact even if the font isn't truly monospace
+          if (text.length < 120) { for (let q = 0; q < text.length; q++) if (text[q] !== ' ') ctx.fillText(text[q], x + q * charW, mid); }
+          else ctx.fillText(text, x, mid);
+          if (cls === 'head' || cls === 'bold' || cls === 'com') ctx.font = `${fontPx}px ${FONT_STACK}`;
+        }
+        col += text.length;
+      }
+      ctx.restore();
+    }
+
+    // cursor
+    const sinceEdit = model.now - model.lastEdit[f];
+    const blinkOn = opts.blink === false || sinceEdit < 600 || Math.floor(clock / 530) % 2 === 0;
+    if (blinkOn && curLine >= first - 1 && curLine <= first + visible + 1) {
+      const y = cy0 + (curLine - first) * lineH - yOff;
+      ctx.fillStyle = theme.cursor;
+      ctx.fillRect(codeX + curCol * charW - xShift - 1, y + lineH * 0.12, Math.max(2, 2.6 * s), lineH * 0.76);
+    }
+    ctx.restore();
+
+    if (frame === 'window') ctx.restore();
+
+    // watermark
+    if (opts.watermark) {
+      ctx.font = `600 ${Math.round(18 * s)}px ${UI_STACK}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = withAlpha(theme.fg, 0.45);
+      ctx.fillText('▶ Pawplay', W - (frame === 'window' ? x0 + 22 * s : 22 * s), H - (frame === 'window' ? Math.round(H * 0.075) / 2 : 22 * s));
+      ctx.textAlign = 'left';
+    }
+    ctx.restore();
+  }
+}
+
+function lineRanges(raw, a, b) {
+  const out = {};
+  let line = 0, col = 0;
+  for (let i = 0; i < Math.min(raw.length, b); i++) {
+    const c = raw[i];
+    if (i >= a) {
+      if (!out[line]) out[line] = [col, col];
+      out[line][1] = col + 1;
+    }
+    if (c === '\n') { line++; col = 0; } else if (c === '\t') col += 4; else if (c !== '\r') col++;
+  }
+  return out;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function withAlpha(color, a) {
+  if (color.startsWith('#')) { const [r, g, b] = hexToRgb(color); return `rgba(${r},${g},${b},${a})`; }
+  const m = /rgba?\(([^)]+)\)/.exec(color);
+  if (m) { const p = m[1].split(',').slice(0, 3).join(','); return `rgba(${p},${a})`; }
+  return color;
+}
+
+function langColor(lang) {
+  return ({ csharp: '#9b4f96', js: '#f1e05a', python: '#3572a5', java: '#b07219', c: '#555599', go: '#00add8', rust: '#dea584', php: '#4f5d95', ruby: '#cc342d', json: '#cbcb41', css: '#563d7c', html: '#e34c26', markdown: '#519aba', shell: '#89e051', sql: '#e38c00', lua: '#000080' })[lang] || '#8a8a8a';
+}
