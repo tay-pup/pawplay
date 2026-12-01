@@ -2,23 +2,29 @@
 import { Renderer } from './render.js';
 import { GIFEncoder, quantize, applyPalette } from './vendor/gifenc.js';
 
+// keyed by the short side; 'tall' swaps width and height for 9:16 video
 export const RESOLUTIONS = { 480: [854, 480], 720: [1280, 720], 1080: [1920, 1080], 1440: [2560, 1440] };
+export function frameSize(res, aspect) {
+  const [w, h] = RESOLUTIONS[res] || RESOLUTIONS[1080];
+  return aspect === 'tall' ? [h, w] : [w, h];
+}
 
 const VIDEO_CODECS = {
   webm: [['vp09.00.40.08', 'V_VP9'], ['vp09.00.10.08', 'V_VP9'], ['vp8', 'V_VP8']],
   mp4: [['avc1.640033', 'avc'], ['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['avc1.42e01f', 'avc']]
 };
 
-function bitrate(h, fps) { return ({ 480: 3e6, 720: 6e6, 1080: 10e6, 1440: 18e6 })[h] * (fps > 30 ? 1.5 : 1); }
+function bitrate(W, H, fps) { return Math.round(Math.max(2.5e6, (W * H) / (1920 * 1080) * 10e6) * (fps > 30 ? 1.5 : 1)); }
 
 export async function supportedFormats() {
-  const out = { webm: false, mp4: false, gif: true, realtimeWebm: typeof MediaRecorder !== 'undefined' };
+  // mp4 is always available: hardware/browser H.264 when present, otherwise Pawplay's bundled encoder
+  const out = { webm: false, mp4: true, mp4Fast: false, gif: true, realtimeWebm: typeof MediaRecorder !== 'undefined' };
   if (typeof VideoEncoder === 'undefined') { out.webm = out.realtimeWebm; return out; }
   for (const fmt of ['webm', 'mp4']) {
     for (const [codec] of VIDEO_CODECS[fmt]) {
       try {
         const r = await VideoEncoder.isConfigSupported({ codec, width: 1280, height: 720, bitrate: 6e6, framerate: 30 });
-        if (r.supported) { out[fmt] = true; break; }
+        if (r.supported) { out[fmt === 'mp4' ? 'mp4Fast' : fmt] = true; break; }
       } catch (_) { /* try next */ }
     }
   }
@@ -40,11 +46,12 @@ export function estimate(range, speed, fps) {
   return schedule(range, speed, fps, 600, 2000);
 }
 
-export async function exportTape({ model, theme, view, format, height, fps, speed, range, onProgress, cancelled }) {
-  const [W, H] = RESOLUTIONS[height] || RESOLUTIONS[1080];
+export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware }) {
+  const [W, H] = frameSize(height, aspect);
+  const softMp4 = format === 'mp4' && (forceSoftware || !(await canEncode('mp4', W, H, fps)));
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: format === 'gif' });
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: format === 'gif' || softMp4 });
   const renderer = new Renderer();
   const gifFps = Math.min(fps, 50);
   const plan = schedule(range, speed, format === 'gif' ? gifFps : fps, 600, 2000);
@@ -57,6 +64,7 @@ export async function exportTape({ model, theme, view, format, height, fps, spee
   model.seek(range[0]);
 
   if (format === 'gif') return exportGif({ ctx, W, H, plan, drawAt, fps: gifFps, onProgress, cancelled, model, range });
+  if (softMp4) return exportSoftMp4({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled });
   if (typeof VideoEncoder !== 'undefined') {
     const r = await exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProgress, cancelled });
     if (r) return r;
@@ -69,7 +77,7 @@ async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProg
   let chosen = null;
   for (const [codec, muxCodec] of VIDEO_CODECS[format]) {
     try {
-      const cfg = { codec, width: W, height: H, bitrate: bitrate(H, fps), framerate: fps };
+      const cfg = { codec, width: W, height: H, bitrate: bitrate(W, H, fps), framerate: fps };
       if ((await VideoEncoder.isConfigSupported(cfg)).supported) { chosen = { cfg, muxCodec }; break; }
     } catch (_) { /* next */ }
   }
@@ -99,6 +107,56 @@ async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProg
   muxer.finalize();
   onProgress(1);
   return { bytes: new Uint8Array(target.buffer), ext: format, mime: format === 'mp4' ? 'video/mp4' : 'video/webm' };
+}
+
+async function canEncode(format, W, H, fps) {
+  if (typeof VideoEncoder === 'undefined') return false;
+  for (const [codec] of VIDEO_CODECS[format]) {
+    try { if ((await VideoEncoder.isConfigSupported({ codec, width: W, height: H, bitrate: bitrate(W, H, fps), framerate: fps })).supported) return true; } catch (_) { /* next */ }
+  }
+  return false;
+}
+
+// Bundled H.264 encoder (minih264 compiled to WebAssembly): slower, but works in any VS Code
+let hmeLoading = null;
+function loadHme() {
+  if (window.HME) return Promise.resolve(window.HME);
+  if (!hmeLoading) {
+    hmeLoading = new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      const nonced = document.querySelector('script[nonce]');
+      if (nonced) el.nonce = nonced.nonce || nonced.getAttribute('nonce');
+      el.src = new URL('./vendor/h264-mp4-encoder.js', import.meta.url).href;
+      el.onload = () => resolve(window.HME);
+      el.onerror = () => reject(new Error('Could not load the MP4 encoder.'));
+      document.head.appendChild(el);
+    });
+  }
+  return hmeLoading;
+}
+
+async function exportSoftMp4({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled }) {
+  const HME = await loadHme();
+  const enc = await HME.createH264MP4Encoder();
+  enc.width = W; enc.height = H; enc.frameRate = fps;
+  enc.quantizationParameter = 23; // lower = sharper; code needs crisp text
+  enc.speed = 8;
+  enc.groupOfPictures = fps * 2;
+  enc.initialize();
+  try {
+    for (let k = 0; k < plan.frames; k++) {
+      if (cancelled()) throw new Error('cancelled');
+      drawAt(k, fps);
+      enc.addFrameRgba(ctx.getImageData(0, 0, W, H).data);
+      if (k % 5 === 0) { onProgress(k / plan.frames); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    enc.finalize();
+    const bytes = enc.FS.readFile(enc.outputFilename);
+    onProgress(1);
+    return { bytes, ext: 'mp4', mime: 'video/mp4' };
+  } finally {
+    try { enc.delete(); } catch (_) { /* already gone */ }
+  }
 }
 
 async function exportRealtime({ canvas, plan, drawAt, fps, onProgress, cancelled }) {

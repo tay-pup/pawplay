@@ -12,9 +12,10 @@ function shell(webview, extUri, { title, css, script, body }) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${n}' ${webview.cspSource}; worker-src blob:; media-src blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${n}' ${webview.cspSource} 'wasm-unsafe-eval'; worker-src blob:; media-src blob:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${asset(webview, extUri, 'vendor', 'codicon.css')}">
+<link rel="stylesheet" href="${asset(webview, extUri, 'ui.css')}">
 <link rel="stylesheet" href="${asset(webview, extUri, css)}">
 <title>${title}</title>
 </head>
@@ -25,135 +26,281 @@ ${body}
 </html>`;
 }
 
+// ---------------- sidebar ----------------
+function sidebarHtml(webview, extUri) {
+  return shell(webview, extUri, {
+    title: 'Pawplay', css: 'sidebar.css', script: 'sidebar.js',
+    body: `
+<main class="stack">
+  <section class="card hero" id="hero">
+    <div id="recIdle" class="stack">
+      <button id="recStart" class="recbtn" title="Start recording (Ctrl+Alt+Shift+R)"><span class="dot"></span><span>Record</span></button>
+      <p class="muted small center">Captures everything you type, so you can replay it later.</p>
+      <div>
+        <div class="label">Record</div>
+        <div class="seg" id="scope">
+          <button data-v="all" title="Every file you edit">All files</button>
+          <button data-v="active" title="Only the file you're in when you press Record">This file</button>
+          <button data-v="picked" title="Only the files you choose">Chosen</button>
+        </div>
+        <div id="pickedRow" class="row small hidden" style="margin-top:6px"><span id="pickedInfo" class="muted grow"></span><button id="recPick" class="link">Choose files…</button></div>
+      </div>
+    </div>
+    <div id="recLive" class="hidden stack">
+      <div class="live"><span class="pulse"></span><span id="recState">Recording</span></div>
+      <div id="recTime" class="timer">0:00</div>
+      <div id="recFiles" class="muted small center"></div>
+      <div class="row">
+        <button id="recPause" class="btn lg grow"><i class="codicon codicon-debug-pause"></i> Pause</button>
+        <button id="recStop" class="btn primary lg grow"><i class="codicon codicon-check"></i> Save</button>
+      </div>
+      <button id="recDiscard" class="link small center">Discard recording</button>
+      <p class="muted small center">Paused? Anything you do is skipped until you resume.</p>
+    </div>
+  </section>
+
+  <section id="busy" class="card hidden">
+    <div class="row small"><i class="codicon codicon-loading codicon-modifier-spin"></i><span id="busyLabel" class="grow">Exporting</span><span id="busyPct"></span></div>
+    <div class="track" style="margin-top:8px"><div id="busyBar"></div></div>
+  </section>
+
+  <section class="card stack">
+    <div>
+      <div class="title"><i class="codicon codicon-sparkle"></i> Auto-type</div>
+      <p class="muted small">Pawplay types your finished code like a person would.</p>
+    </div>
+    <div class="row">
+      <button id="autoFile" class="btn primary grow" title="Type out the file you have open"><i class="codicon codicon-file-code"></i> This file</button>
+      <button id="autoSel" class="btn grow" title="Type only the selected code into the rest of the file"><i class="codicon codicon-selection"></i> Selection</button>
+      <button id="autoPick" class="btn icon" title="Choose several files"><i class="codicon codicon-files"></i></button>
+    </div>
+    <div>
+      <div class="label">Typing style</div>
+      <div class="seg" id="presets">
+        <button data-p="careful" title="Slow and tidy, almost no mistakes">Careful</button>
+        <button data-p="natural" title="Like a normal person">Natural</button>
+        <button data-p="messy" title="Lots of typos and fixes">Messy</button>
+        <button data-p="speedy" title="Fast and confident">Fast</button>
+      </div>
+      <div class="row small" style="margin-top:6px"><span id="presetNote" class="muted grow"></span><button id="tuneStyle" class="link">Fine-tune…</button></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="row libhead"><div class="label grow">Recordings <span id="libCount"></span></div>
+      <button id="libImport" class="btn ghost icon" title="Open a .pawplay file"><i class="codicon codicon-folder-opened"></i></button>
+    </div>
+    <ul id="lib"></ul>
+  </section>
+</main>
+<footer class="row">
+  <button id="openSettings" class="btn ghost grow"><i class="codicon codicon-settings-gear"></i> Settings</button>
+  <button id="openExports" class="btn ghost grow" title="Open the folder your videos are saved to"><i class="codicon codicon-device-camera-video"></i> My videos</button>
+</footer>`
+  });
+}
+
+// ---------------- settings page ----------------
+function settingsHtml(webview, extUri) {
+  return shell(webview, extUri, {
+    title: 'Pawplay Settings', css: 'settings.css', script: 'settings.js',
+    body: `
+<nav>
+  <div class="brand"><i class="codicon codicon-play-circle"></i> Pawplay</div>
+  <a href="#look" class="on"><i class="codicon codicon-paintcan"></i> Video look</a>
+  <a href="#export"><i class="codicon codicon-export"></i> Exporting</a>
+  <a href="#typing"><i class="codicon codicon-sparkle"></i> Typing style</a>
+  <a href="#recording"><i class="codicon codicon-record"></i> Recording</a>
+  <a href="#playback"><i class="codicon codicon-play"></i> Playback</a>
+  <div class="grow"></div>
+  <button id="reset" class="btn ghost small"><i class="codicon codicon-discard"></i> Reset all</button>
+</nav>
+<main>
+  <section id="look">
+    <h1>Video look</h1>
+    <p class="muted">How your code looks in the player and in every video you export.</p>
+    <div class="previewWrap"><canvas id="preview"></canvas></div>
+
+    <h2>Theme</h2>
+    <div class="tiles themes" id="themes"></div>
+
+    <h2>Shape</h2>
+    <div class="tiles two" id="aspect">
+      <button class="tile" data-v="wide"><b><span class="shape wide"></span> Widescreen 16:9</b><span>YouTube, Reddit, Twitter, presentations</span></button>
+      <button class="tile" data-v="tall"><b><span class="shape tall"></span> Vertical 9:16</b><span>TikTok, YouTube Shorts, Instagram Reels</span></button>
+    </div>
+
+    <h2>Layout</h2>
+    <div class="tiles two" id="frame">
+      <button class="tile" data-v="window"><b><i class="codicon codicon-window"></i> Floating window</b><span>Code in a window with a soft backdrop. Looks polished.</span></button>
+      <button class="tile" data-v="full"><b><i class="codicon codicon-screen-full"></i> Full editor</b><span>Code fills the whole frame. More room for long lines.</span></button>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <h2>Text size</h2>
+        <div class="slider"><span>Code size</span><output id="fontOut"></output><input id="fontSize" type="range" min="16" max="56" step="1"></div>
+      </div>
+      <div>
+        <h2>Title on video</h2>
+        <input id="title" type="text" placeholder="e.g. Building a Discord bot in 30s" style="width:100%">
+        <p class="muted small">Big text above the code. Leave empty for none.</p>
+      </div>
+    </div>
+    <label class="switch"><span>Line numbers</span><input type="checkbox" data-key="view.lineNumbers"></label>
+    <label class="switch"><span>Format Markdown (headings, bold, tables) like a preview</span><input type="checkbox" data-key="view.formatMarkdown"></label>
+    <div class="lock"><i class="codicon codicon-lock"></i><span class="grow">The "made with Pawplay" badge is always included.</span></div>
+  </section>
+
+  <section id="export">
+    <h1>Exporting</h1>
+    <p class="muted">The defaults used every time you export. You can still change them in the export window.</p>
+    <h2>Format</h2>
+    <div class="tiles three" id="format">
+      <button class="tile" data-v="video"><b><i class="codicon codicon-device-camera-video"></i> Video</b><span>MP4: plays everywhere. Best for posting.</span></button>
+      <button class="tile" data-v="gif"><b><i class="codicon codicon-file-media"></i> GIF</b><span>For READMEs and Discord. Bigger files.</span></button>
+      <button class="tile" data-v="pawplay"><b><i class="codicon codicon-file-code"></i> Recording file</b><span>.pawplay: others can replay it in VS Code.</span></button>
+    </div>
+    <div class="grid2">
+      <div>
+        <h2>Quality</h2>
+        <div class="seg" id="resolution"><button data-v="480">480p</button><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button></div>
+      </div>
+      <div>
+        <h2>Smoothness</h2>
+        <div class="seg" id="fps"><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <h2>Speed</h2>
+        <select id="speed" style="width:100%"></select>
+      </div>
+      <div>
+        <h2>Video file type</h2>
+        <div class="seg" id="videoType"><button data-v="mp4" title="Plays everywhere">MP4</button><button data-v="webm" title="Smaller and faster to make, but not every player opens it">WebM</button></div>
+      </div>
+    </div>
+    <h2>Save videos to</h2>
+    <div class="card row folder"><i class="codicon codicon-folder"></i><span id="folder" class="grow mono"></span><button id="openFolder" class="btn ghost small">Open</button><button id="changeFolder" class="btn small">Change…</button></div>
+    <label class="switch"><span>Ask where to save every time</span><input type="checkbox" data-key="export.askWhere"></label>
+  </section>
+
+  <section id="typing">
+    <h1>Typing style</h1>
+    <p class="muted">How the auto-typer behaves. Start from a style, then fine-tune.</p>
+    <div class="seg" id="presets2">
+      <button data-p="careful">Careful</button><button data-p="natural">Natural</button><button data-p="messy">Messy</button><button data-p="speedy">Fast</button>
+    </div>
+    <div class="sliders">
+      <div class="slider"><span>Typing speed</span><output></output><input type="range" min="20" max="200" step="5" data-key="auto.wordsPerMinute" data-fmt="wpm"></div>
+      <div class="slider"><span>Typos (fixed with backspace)</span><output></output><input type="range" min="0" max="0.3" step="0.01" data-key="auto.typos" data-fmt="pct"></div>
+      <div class="slider"><span>Forgets a ; and goes back to fix it</span><output></output><input type="range" min="0" max="0.6" step="0.02" data-key="auto.fixMistakes" data-fmt="pct"></div>
+      <div class="slider"><span>Uses autocomplete</span><output></output><input type="range" min="0" max="1" step="0.05" data-key="auto.autocomplete" data-fmt="pct"></div>
+      <div class="slider"><span>Jumps around the file</span><output></output><input type="range" min="0" max="1" step="0.05" data-key="auto.hopAround" data-fmt="pct"></div>
+    </div>
+    <label class="switch"><span>Different every time</span><input type="checkbox" data-key="auto.randomSeed"></label>
+  </section>
+
+  <section id="recording">
+    <h1>Recording</h1>
+    <h2>Record</h2>
+    <div class="seg" id="scope"><button data-v="all">All files</button><button data-v="active">This file</button><button data-v="picked">Chosen files</button></div>
+    <label class="switch"><span>Record cursor moves and selections</span><input type="checkbox" data-key="record.cursor"></label>
+    <label class="switch"><span>Open the player when I save a recording</span><input type="checkbox" data-key="record.openPlayerAfter"></label>
+  </section>
+
+  <section id="playback">
+    <h1>Playback</h1>
+    <h2>Open recordings in</h2>
+    <div class="tiles two" id="playIn">
+      <button class="tile" data-v="player"><b><i class="codicon codicon-play-circle"></i> Pawplay player</b><span>Timeline, clips, themes and export.</span></button>
+      <button class="tile" data-v="editor"><b><i class="codicon codicon-edit"></i> Editor tab</b><span>Types into a copy of the file in VS Code itself.</span></button>
+    </div>
+    <div class="slider"><span>Shorten pauses longer than</span><output></output><input type="range" min="0" max="10000" step="250" data-key="maxPauseMs" data-fmt="sec"></div>
+    <div class="slider"><span>Countdown before editor-tab replays</span><output></output><input type="range" min="0" max="10" step="1" data-key="countdownSeconds" data-fmt="s"></div>
+  </section>
+</main>`
+  });
+}
+
+// ---------------- player ----------------
 function playerHtml(webview, extUri) {
   return shell(webview, extUri, {
-    title: 'Pawplay Player',
-    css: 'player.css',
-    script: 'player.js',
+    title: 'Pawplay Player', css: 'player.css', script: 'player.js',
     body: `
-<header>
-  <div class="ttl"><i class="codicon codicon-play-circle"></i><span id="title">Loading…</span><span id="meta"></span></div>
-  <button id="exportBtn" class="primary"><i class="codicon codicon-export"></i> Export</button>
+<header class="row">
+  <div class="grow ttl"><span id="title">Loading…</span><span id="meta" class="muted"></span></div>
+  <button id="openSettings" class="btn ghost" title="All settings"><i class="codicon codicon-settings-gear"></i></button>
+  <button id="exportBtn" class="btn primary"><i class="codicon codicon-export"></i> Export</button>
 </header>
-<div id="stage"><canvas id="view"></canvas></div>
-<div id="bar">
-  <button id="play" class="icon" title="Play (Space)"><i class="codicon codicon-play"></i></button>
-  <button id="restart" class="icon" title="Play from the start"><i class="codicon codicon-debug-restart"></i></button>
-  <span id="time">0:00 / 0:00</span>
-  <div class="timeline"><div id="trimband"></div><input id="scrub" type="range" min="0" max="1000" step="0.1" value="0" aria-label="Timeline"></div>
-  <label class="inline" title="Playback speed"><i class="codicon codicon-dashboard"></i><select id="speed"></select></label>
-</div>
-<div id="tools">
-  <div class="group">
-    <span class="lbl">Clip</span>
-    <button id="markIn" title="Start the clip here (I)"><i class="codicon codicon-debug-step-into"></i> Set start</button>
-    <button id="markOut" title="End the clip here (O)"><i class="codicon codicon-debug-step-out"></i> Set end</button>
-    <button id="clearTrim" title="Use the whole recording"><i class="codicon codicon-close"></i></button>
-    <span id="trimInfo" class="muted"></span>
+<div class="body">
+  <div class="stagecol">
+    <div id="stage"><canvas id="view"></canvas></div>
+    <div class="transport">
+      <button id="play" class="playbtn" title="Play / pause (Space)"><i class="codicon codicon-play"></i></button>
+      <button id="restart" class="btn ghost icon" title="Back to the start"><i class="codicon codicon-debug-restart"></i></button>
+      <span id="time" class="time">0:00 / 0:00</span>
+      <div class="timeline"><div id="trimband"></div><input id="scrub" type="range" min="0" max="1000" step="0.1" value="0" aria-label="Timeline"></div>
+      <select id="speed" title="Playback speed"></select>
+    </div>
   </div>
-  <div class="group">
-    <span class="lbl">Look</span>
-    <select id="theme" title="Theme"></select>
-    <select id="frameStyle" title="Frame"></select>
-    <label class="inline" title="Font size"><i class="codicon codicon-text-size"></i><input id="fontSize" type="range" min="16" max="56" step="1"></label>
-    <label class="check"><input id="lineNumbers" type="checkbox"> Line numbers</label>
-    <label class="check"><input id="watermark" type="checkbox"> Watermark</label>
-  </div>
+  <aside class="panel">
+    <div class="pblock">
+      <div class="label">Theme</div>
+      <div class="swatches" id="themes"></div>
+    </div>
+    <div class="pblock">
+      <div class="label">Shape</div>
+      <div class="seg" id="aspect"><button data-v="wide" title="YouTube, Reddit"><span class="shape wide"></span> 16:9</button><button data-v="tall" title="TikTok, Shorts, Reels"><span class="shape tall"></span> 9:16</button></div>
+    </div>
+    <div class="pblock">
+      <div class="label">Layout</div>
+      <div class="seg" id="frame"><button data-v="window">Floating window</button><button data-v="full">Full editor</button></div>
+    </div>
+    <div class="pblock">
+      <div class="slider"><span class="label">Text size</span><output id="fontOut"></output><input id="fontSize" type="range" min="16" max="56" step="1"></div>
+    </div>
+    <div class="pblock">
+      <div class="label">Title on video</div>
+      <input id="videoTitle" type="text" placeholder="Optional big title">
+    </div>
+    <div class="pblock">
+      <label class="switch"><span>Line numbers</span><input id="lineNumbers" type="checkbox"></label>
+    </div>
+    <div class="pblock">
+      <div class="label">Clip <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· export just a part</span></div>
+      <div class="row"><button id="markIn" class="btn grow" title="Clip starts here (I)"><i class="codicon codicon-debug-step-into"></i> Start here</button><button id="markOut" class="btn grow" title="Clip ends here (O)"><i class="codicon codicon-debug-step-out"></i> End here</button></div>
+      <div class="row small" style="margin-top:6px"><span id="trimInfo" class="muted grow">Whole recording</span><button id="clearTrim" class="link hidden">Clear</button></div>
+    </div>
+  </aside>
 </div>
+
 <dialog id="exportDlg">
-  <h2><i class="codicon codicon-export"></i> Export</h2>
-  <div class="grid">
-    <label>Format<select id="exFormat"></select></label>
-    <label>Resolution<select id="exRes"></select></label>
-    <label>Frame rate<select id="exFps"></select></label>
-    <label>Speed<select id="exSpeed"></select></label>
+  <div class="dhead"><i class="codicon codicon-export"></i> Export <span class="grow"></span><button id="exportX" class="btn ghost icon" title="Close"><i class="codicon codicon-close"></i></button></div>
+  <div class="tiles three" id="exFormat">
+    <button class="tile" data-v="video"><b><i class="codicon codicon-device-camera-video"></i> Video</b><span id="exVideoNote">MP4, plays everywhere</span></button>
+    <button class="tile" data-v="gif"><b><i class="codicon codicon-file-media"></i> GIF</b><span>READMEs, Discord</span></button>
+    <button class="tile" data-v="pawplay"><b><i class="codicon codicon-file-code"></i> Recording</b><span>.pawplay file</span></button>
   </div>
-  <label class="check"><input id="exUseTrim" type="checkbox"> Only export the clip I marked</label>
-  <p id="exEstimate" class="muted"></p>
-  <div id="exProgress"><div class="track"><div id="exBar"></div></div><div id="exLabel" class="muted"></div></div>
-  <div class="actions"><button id="exportCancel">Close</button><button id="exportGo" class="primary">Export</button></div>
+  <div id="exVideoOpts" class="stack">
+    <div class="grid2">
+      <div><div class="label">Quality</div><div class="seg" id="exRes"><button data-v="480">480p</button><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button></div></div>
+      <div><div class="label">Smoothness</div><div class="seg" id="exFps"><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div></div>
+    </div>
+    <div class="grid2">
+      <div><div class="label">Speed</div><select id="exSpeed" style="width:100%"></select></div>
+      <div><div class="label">Part</div><div class="seg" id="exPart"><button data-v="all">Whole thing</button><button data-v="clip">My clip</button></div></div>
+    </div>
+  </div>
+  <div class="summary card">
+    <div class="row small"><i class="codicon codicon-info"></i><span id="exEstimate" class="grow"></span></div>
+    <div class="row small" style="margin-top:6px"><i class="codicon codicon-folder"></i><span id="exFolder" class="grow mono"></span><button id="exChange" class="link">Change</button></div>
+  </div>
+  <div id="exProgress" class="hidden"><div class="track"><div id="exBar"></div></div><div id="exLabel" class="muted small" style="margin-top:6px"></div></div>
+  <div class="row actions"><span id="exDone" class="grow small"></span><button id="exportCancel" class="btn">Close</button><button id="exportGo" class="btn primary"><i class="codicon codicon-export"></i> Export</button></div>
 </dialog>`
   });
 }
 
-function sidebarHtml(webview, extUri) {
-  return shell(webview, extUri, {
-    title: 'Pawplay',
-    css: 'sidebar.css',
-    script: 'sidebar.js',
-    body: `
-<section id="status" class="status idle">
-  <div class="row"><span id="stDot" class="dot"></span><span id="stText">Ready</span><span id="stTime" class="right"></span></div>
-  <div id="stTrack" class="track hidden"><div id="stBar"></div></div>
-</section>
-
-<details open id="secRecord"><summary><i class="codicon codicon-record"></i> Record</summary>
-  <div class="buttons" id="recIdle">
-    <button id="recStart" class="primary big"><i class="codicon codicon-record"></i> Start recording</button>
-  </div>
-  <div class="buttons hidden" id="recLive">
-    <button id="recPause"><i class="codicon codicon-debug-pause"></i> Pause</button>
-    <button id="recStop" class="primary"><i class="codicon codicon-debug-stop"></i> Stop &amp; save</button>
-    <button id="recDiscard" class="icon" title="Throw this recording away"><i class="codicon codicon-trash"></i></button>
-  </div>
-  <label>What to record
-    <select id="recScope">
-      <option value="all">Every file I edit</option>
-      <option value="active">Only the file I'm in when I press record</option>
-      <option value="picked">Only files I choose…</option>
-    </select>
-  </label>
-  <div id="pickedRow" class="hidden"><button id="recPick"><i class="codicon codicon-files"></i> Choose files</button> <span id="pickedInfo" class="muted"></span></div>
-  <label class="check"><input type="checkbox" data-key="record.cursor"> Record cursor moves and selections</label>
-  <label class="check"><input type="checkbox" data-key="record.openPlayerAfter"> Open the player when I stop</label>
-  <p class="hint">Pause skips whatever you do in between, so you can record only the parts you want.</p>
-</details>
-
-<details open id="secAuto"><summary><i class="codicon codicon-sparkle"></i> Auto-type</summary>
-  <div class="buttons">
-    <button id="autoFile" class="primary"><i class="codicon codicon-file-code"></i> This file</button>
-    <button id="autoSel"><i class="codicon codicon-selection"></i> Selection</button>
-    <button id="autoPick" class="icon" title="Choose files"><i class="codicon codicon-files"></i></button>
-  </div>
-  <div class="slider"><span>Typing speed</span><input type="range" min="20" max="200" step="5" data-key="auto.wordsPerMinute"><output></output><em>wpm</em></div>
-  <div class="slider"><span>Typos</span><input type="range" min="0" max="0.3" step="0.01" data-key="auto.typos" data-pct><output></output></div>
-  <div class="slider"><span>Missed ; fixed later</span><input type="range" min="0" max="0.6" step="0.02" data-key="auto.fixMistakes" data-pct><output></output></div>
-  <div class="slider"><span>Uses autocomplete</span><input type="range" min="0" max="1" step="0.05" data-key="auto.autocomplete" data-pct><output></output></div>
-  <div class="slider"><span>Jumps around</span><input type="range" min="0" max="1" step="0.05" data-key="auto.hopAround" data-pct><output></output></div>
-  <label class="check"><input type="checkbox" data-key="auto.randomSeed"> Different every time</label>
-</details>
-
-<details open id="secLib"><summary><i class="codicon codicon-library"></i> Recordings <span id="libCount" class="count"></span></summary>
-  <ul id="lib"></ul>
-  <div class="buttons small">
-    <button id="libImport"><i class="codicon codicon-folder-opened"></i> Open .pawplay</button>
-    <button id="libFolder" class="icon" title="Show recordings folder"><i class="codicon codicon-go-to-file"></i></button>
-  </div>
-</details>
-
-<details id="secExport"><summary><i class="codicon codicon-export"></i> Export defaults</summary>
-  <label>Format<select data-key="export.format">
-    <option value="webm">Video · WebM</option><option value="mp4">Video · MP4 (if supported)</option><option value="gif">GIF</option><option value="pawplay">Shareable .pawplay</option></select></label>
-  <div class="two">
-    <label>Resolution<select data-key="export.resolution"><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option></select></label>
-    <label>Frame rate<select data-key="export.fps" data-num><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
-  </div>
-  <label>Speed<select data-key="export.speed" data-num>
-    <option value="0.5">0.5x</option><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="5">5x</option><option value="10">10x</option><option value="25">25x</option><option value="50">50x</option><option value="100">100x</option><option value="250">250x</option></select></label>
-  <label>Theme<select data-key="view.theme">
-    <option value="match">Match VS Code</option><option value="dark-modern">Dark Modern</option><option value="shades-of-purple">Shades of Purple</option><option value="light-modern">Light Modern</option><option value="pawplay-lagoon">Pawplay Lagoon</option><option value="pawmark-pink">Pawmark Pink</option></select></label>
-  <label>Frame<select data-key="view.frame"><option value="window">Window on a backdrop</option><option value="full">Full screen editor</option></select></label>
-  <div class="slider"><span>Font size</span><input type="range" min="16" max="56" step="1" data-key="view.fontSize"><output></output></div>
-  <label class="check"><input type="checkbox" data-key="view.lineNumbers"> Line numbers</label>
-  <label class="check"><input type="checkbox" data-key="view.watermark"> Pawplay watermark</label>
-</details>
-
-<details id="secPlay"><summary><i class="codicon codicon-settings-gear"></i> Playback</summary>
-  <label>Open replays in<select data-key="playIn"><option value="player">Pawplay player (timeline, export)</option><option value="editor">A real editor tab (types into a copy)</option></select></label>
-  <div class="slider"><span>Shorten pauses over</span><input type="range" min="0" max="10000" step="250" data-key="maxPauseMs" data-sec><output></output></div>
-  <div class="slider"><span>Editor countdown</span><input type="range" min="0" max="10" step="1" data-key="countdownSeconds"><output></output><em>s</em></div>
-</details>`
-  });
-}
-
-module.exports = { playerHtml, sidebarHtml };
+module.exports = { playerHtml, sidebarHtml, settingsHtml };

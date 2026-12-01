@@ -7,20 +7,87 @@ const { Recorder } = require('./recorder');
 const { Player, fmt } = require('./player');
 const { generate, generateInsertion } = require('./generator');
 const { Library, validate } = require('./library');
-const { playerHtml, sidebarHtml } = require('./webviews');
+const { playerHtml, sidebarHtml, settingsHtml } = require('./webviews');
 
 const SPEEDS = [1, 2, 3, 5, 10, 25, 50, 100, 250];
 const SETTING_KEYS = [
   'playIn', 'maxPauseMs', 'countdownSeconds', 'defaultSpeed', 'askSpeedBeforeReplay',
   'record.scope', 'record.cursor', 'record.openPlayerAfter',
   'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed',
-  'export.format', 'export.resolution', 'export.fps', 'export.speed',
-  'view.theme', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.watermark'
+  'export.format', 'export.videoType', 'export.resolution', 'export.fps', 'export.speed', 'export.askWhere', 'export.folder',
+  'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown'
 ];
 
 let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;
 let busy = null; // { label, pct }
 const panels = new Map(); // library id -> panel
+let settingsPanel = null;
+
+// where exported videos go: the user's choice, or Videos/Pawplay in their home folder
+function exportFolder() {
+  const chosen = (cfg().get('export.folder') || '').trim();
+  const dir = chosen || path.join(os.homedir(), fs.existsSync(path.join(os.homedir(), 'Videos')) ? 'Videos' : '', 'Pawplay');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { /* reported when saving */ }
+  return dir;
+}
+function prettyPath(p) { const h = os.homedir(); return p.startsWith(h) ? '~' + p.slice(h.length) : p; }
+function broadcast(msg) {
+  for (const p of panels.values()) p.webview.postMessage(msg);
+  if (settingsPanel) settingsPanel.webview.postMessage(msg);
+  for (const p of fileEditors) p.webview.postMessage(msg);
+}
+const fileEditors = new Set();
+
+async function pickExportFolder() {
+  const uris = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, defaultUri: vscode.Uri.file(exportFolder()), openLabel: 'Save videos here' });
+  if (!uris) return;
+  await cfg().update('export.folder', uris[0].fsPath, vscode.ConfigurationTarget.Global);
+  broadcast({ type: 'folder', folder: prettyPath(exportFolder()) });
+}
+
+function uniquePath(dir, base, ext) {
+  let p = path.join(dir, `${base}.${ext}`), n = 2;
+  while (fs.existsSync(p)) p = path.join(dir, `${base} (${n++}).${ext}`);
+  return p;
+}
+
+async function migrateSettings() {
+  const c = cfg();
+  const f = c.get('export.format');
+  if (f === 'webm' || f === 'mp4') {
+    await c.update('export.format', 'video', vscode.ConfigurationTarget.Global);
+    await c.update('export.videoType', f, vscode.ConfigurationTarget.Global);
+  }
+}
+
+function openSettings(section) {
+  if (settingsPanel) { settingsPanel.reveal(); if (section) settingsPanel.webview.postMessage({ type: 'scrollTo', section }); return; }
+  settingsPanel = vscode.window.createWebviewPanel('pawplay.settings', 'Pawplay Settings', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')] });
+  settingsPanel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'assets', 'icon.png');
+  settingsPanel.webview.html = settingsHtml(settingsPanel.webview, ctx.extensionUri);
+  settingsPanel.onDidDispose(() => { settingsPanel = null; });
+  settingsPanel.webview.onDidReceiveMessage(async (m) => {
+    try {
+      switch (m.type) {
+        case 'ready':
+          settingsPanel.webview.postMessage({ type: 'state', settings: settingsSnapshot(), folder: prettyPath(exportFolder()) });
+          if (section) settingsPanel.webview.postMessage({ type: 'scrollTo', section });
+          break;
+        case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
+        case 'settings': for (const [k, v] of Object.entries(m.values)) await cfg().update(k, v, vscode.ConfigurationTarget.Global); break;
+        case 'pickFolder': await pickExportFolder(); break;
+        case 'openExports': vscode.env.openExternal(vscode.Uri.file(exportFolder())); break;
+        case 'reset': {
+          const a = await vscode.window.showWarningMessage('Reset all Pawplay settings to their defaults?', { modal: true }, 'Reset');
+          if (!a) break;
+          for (const k of SETTING_KEYS) await cfg().update(k, undefined, vscode.ConfigurationTarget.Global);
+          settingsPanel.webview.postMessage({ type: 'state', settings: settingsSnapshot(), folder: prettyPath(exportFolder()) });
+          break;
+        }
+      }
+    } catch (e) { vscode.window.showErrorMessage(`Pawplay: ${e.message}`); }
+  });
+}
 
 const cfg = () => vscode.workspace.getConfiguration('pawplay');
 function settingsSnapshot() { const c = cfg(); const o = {}; for (const k of SETTING_KEYS) o[k] = c.get(k); return o; }
@@ -73,10 +140,11 @@ function activate(context) {
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
     if (e.affectsConfiguration('pawplay')) {
       sidebar.post();
-      const settings = settingsSnapshot();
-      for (const p of panels.values()) p.webview.postMessage({ type: 'settings', settings });
+      broadcast({ type: 'settings', settings: settingsSnapshot() });
     }
   }));
+  reg('pawplay.openSettings', () => openSettings());
+  migrateSettings();
   updateUi();
 }
 
@@ -235,7 +303,7 @@ function wirePlayer(panel, loadTape, hooks) {
       switch (m.type) {
         case 'ready': {
           const tape = loadTape();
-          webview.postMessage({ type: 'load', tape, name: hooks.name(), settings: settingsSnapshot(), autoExport: first && hooks.opts.autoExport, autoplay: first && hooks.opts.autoplay });
+          webview.postMessage({ type: 'load', tape, name: hooks.name(), settings: settingsSnapshot(), folder: prettyPath(exportFolder()), autoExport: first && hooks.opts.autoExport, autoplay: first && hooks.opts.autoplay });
           first = false;
           break;
         }
@@ -243,12 +311,16 @@ function wirePlayer(panel, loadTape, hooks) {
         case 'trim': if (hooks.saveTrim) hooks.saveTrim(m.trim); break;
         case 'pickPath': {
           const base = (hooks.name() || 'pawplay').replace(/[\\/:*?"<>|·]+/g, '').replace(/\s+/g, ' ').trim() || 'pawplay';
-          const dir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || path.join(os.homedir(), 'Videos');
-          const filters = { webm: { 'WebM video': ['webm'] }, mp4: { 'MP4 video': ['mp4'] }, gif: { 'GIF': ['gif'] } }[m.ext];
-          const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(fs.existsSync(dir) ? dir : os.homedir(), `${base}.${m.ext}`)), filters, saveLabel: 'Export here' });
-          reply(uri ? uri.fsPath : null);
+          const dir = exportFolder();
+          if (cfg().get('export.askWhere', false)) {
+            const filters = { webm: { 'WebM video': ['webm'] }, mp4: { 'MP4 video': ['mp4'] }, gif: { 'GIF': ['gif'] } }[m.ext];
+            const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(dir, `${base}.${m.ext}`)), filters, saveLabel: 'Export here' });
+            reply(uri ? uri.fsPath : null);
+          } else reply(uniquePath(dir, base, m.ext));
           break;
         }
+        case 'pickFolder': await pickExportFolder(); break;
+        case 'openSettings': openSettings(); break;
         case 'writeChunk': {
           const buf = Buffer.from(m.data, 'base64');
           if (m.index === 0) fs.writeFileSync(m.path, buf); else fs.appendFileSync(m.path, buf);
@@ -279,7 +351,7 @@ function wirePlayer(panel, loadTape, hooks) {
 
 async function exportPawplay(tape, name) {
   const base = (name || 'recording').replace(/[\\/:*?"<>|·]+/g, '').replace(/\s+/g, ' ').trim() || 'recording';
-  const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), `${base}.pawplay`)), filters: { 'Pawplay recording': ['pawplay'] }, saveLabel: 'Save recording' });
+  const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(exportFolder(), `${base}.pawplay`)), filters: { 'Pawplay recording': ['pawplay'] }, saveLabel: 'Save recording' });
   if (!uri) return;
   fs.writeFileSync(uri.fsPath, JSON.stringify(Object.assign({}, tape, { name })));
   vscode.window.showInformationMessage(`Pawplay: saved ${path.basename(uri.fsPath)}. Anyone with Pawplay can open it.`, 'Show in folder').then((a) => { if (a) vscode.commands.executeCommand('revealFileInOS', uri); });
@@ -306,6 +378,9 @@ class SidebarProvider {
         switch (m.type) {
           case 'ready': this.post(); break;
           case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
+          case 'settings': for (const [k, v] of Object.entries(m.values)) await cfg().update(k, v, vscode.ConfigurationTarget.Global); break;
+          case 'openSettings': openSettings(m.section); break;
+          case 'openExports': vscode.env.openExternal(vscode.Uri.file(exportFolder())); break;
           case 'recStart': startRecording(); break;
           case 'recPause': recorder.pause(); refresh(); break;
           case 'recResume': recorder.resume(); refresh(); break;
@@ -364,6 +439,8 @@ class PawplayFileEditor {
     const load = () => validate(JSON.parse(fs.readFileSync(document.uri.fsPath, 'utf8')));
     let name = path.basename(document.uri.fsPath).replace(/\.pawplay$/i, '');
     try { name = load().name || name; } catch (_) { /* shown as error by the player */ }
+    fileEditors.add(panel);
+    panel.onDidDispose(() => fileEditors.delete(panel));
     wirePlayer(panel, load, { name: () => name, saveTrim: null, opts: {} });
   }
 }

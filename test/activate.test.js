@@ -4,6 +4,7 @@ const os = require('os'), path = require('path'), fs = require('fs');
 const cmds = {};
 const panels = [];
 const store = new Map();
+fake.window.showOpenDialog = async () => undefined;
 fake.window.createStatusBarItem = () => ({ show() {}, hide() {}, dispose() {} });
 fake.window.showInformationMessage = async (m) => { console.log('info:', m); };
 fake.window.showWarningMessage = async (m) => { console.log('warn:', m); };

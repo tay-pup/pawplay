@@ -1,6 +1,7 @@
 // Draws one frame of a Pawplay replay onto a canvas. Shared by the live player and exports,
 // so what you preview is exactly what you export.
 import { tokenizeLine, langFor } from './highlight.js';
+import { analyzeMarkdown, drawMarkdownLine } from './markdown.js';
 
 export const THEMES = {
   'dark-modern': {
@@ -94,9 +95,19 @@ export class Renderer {
     return states;
   }
 
+  mdMeta(model, f, lines) {
+    const key = 'md' + f;
+    const c = this.cache.get(key);
+    if (c && c.text === model.texts[f]) return c.meta;
+    const meta = analyzeMarkdown(lines);
+    this.cache.set(key, { text: model.texts[f], meta });
+    return meta;
+  }
+
   // dt: seconds since last frame (for smooth scrolling); clock: ms for cursor blinking
   draw(ctx, W, H, model, theme, opts, dt, clock) {
-    const s = H / 1080;
+    const s = Math.min(W, H) / 1080;
+    const tall = H > W;
     const frame = opts.frame || 'window';
     const fontPx = Math.max(8, (opts.fontSize || 30) * s);
     const lineH = Math.round(fontPx * 1.55);
@@ -105,21 +116,37 @@ export class Renderer {
 
     // background
     let x0 = 0, y0 = 0, ww = W, wh = H, radius = 0;
+    function drawCaption() {
+      if (!opts.caption) return;
+      const band = y0;
+      const size = Math.round((tall ? 58 : 44) * s);
+      ctx.font = `800 ${size}px ${UI_STACK}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.dark ? '#ffffff' : '#111111';
+      const lines = wrapText(ctx, opts.caption, W * 0.86).slice(0, 2);
+      const lh = size * 1.18;
+      const top = band / 2 - (lines.length - 1) * lh / 2;
+      lines.forEach((ln, i) => ctx.fillText(ln, W / 2, top + i * lh));
+      ctx.textAlign = 'left';
+    }
+
     if (frame === 'window') {
       const g = ctx.createLinearGradient(0, 0, W, H);
       g.addColorStop(0, theme.outer[0]); g.addColorStop(1, theme.outer[1]);
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      const mx = Math.round(W * 0.055), my = Math.round(H * 0.075);
+      const mx = Math.round(W * (tall ? 0.035 : 0.055)), my = Math.round(H * (tall ? 0.13 : opts.caption ? 0.11 : 0.075));
       x0 = mx; y0 = my; ww = W - mx * 2; wh = H - my * 2; radius = Math.round(18 * s);
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 60 * s; ctx.shadowOffsetY = 18 * s;
       roundRect(ctx, x0, y0, ww, wh, radius); ctx.fillStyle = theme.bg; ctx.fill();
       ctx.restore();
+      drawCaption();
       ctx.save(); roundRect(ctx, x0, y0, ww, wh, radius); ctx.clip();
     } else {
       ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+      if (opts.caption) { y0 = Math.round((tall ? 200 : 96) * s); wh = H - y0 - (tall ? Math.round(150 * s) : 0); }
+      drawCaption();
     }
-
     // title / tab bar
     const barH = Math.round((frame === 'window' ? 64 : 56) * s);
     ctx.fillStyle = theme.title; ctx.fillRect(x0, y0, ww, barH);
@@ -155,6 +182,7 @@ export class Renderer {
     const lines = raw.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l).replace(/\t/g, '    '));
     const lang = langFor(model.files[f].name, model.files[f].languageId);
     const states = this.lineStates(model, f, lines, lang);
+    const md = lang === 'markdown' && opts.formatMarkdown !== false ? this.mdMeta(model, f, lines) : null;
     ctx.font = `${fontPx}px ${FONT_STACK}`;
     const charW = ctx.measureText('M').width;
 
@@ -162,7 +190,7 @@ export class Renderer {
     const ch = y0 + wh - cy0 - Math.round(18 * s);
     const visible = Math.max(3, Math.floor(ch / lineH));
     const digits = Math.max(2, String(lines.length).length);
-    const gutterW = opts.lineNumbers === false ? Math.round(24 * s) : Math.round(digits * charW + 56 * s);
+    const gutterW = opts.lineNumbers === false ? Math.round(24 * s) : Math.round(digits * charW + (tall ? 36 : 56) * s);
     const codeX = x0 + gutterW;
     const codeW = ww - gutterW - Math.round(24 * s);
     const visibleCols = Math.max(10, Math.floor(codeW / charW));
@@ -184,10 +212,9 @@ export class Renderer {
     if (curLine < lo) ty = curLine - visible * 0.25;
     else if (curLine > hi) ty = curLine - visible * 0.7;
     ty = Math.max(0, Math.min(ty, Math.max(0, lines.length - visible + 2)));
-    let tx2 = cam.x;
-    if (curCol > cam.x + visibleCols - 6) tx2 = curCol - visibleCols * 0.7;
-    else if (curCol < cam.x + 4) tx2 = Math.max(0, curCol - visibleCols * 0.3);
-    if (lines.every((l) => l.length < visibleCols - 2)) tx2 = 0;
+    // stay at the left edge whenever the cursor fits; only scroll sideways for long lines
+    let tx2 = 0;
+    if (curCol > visibleCols - 4) tx2 = curCol - visibleCols + Math.min(12, Math.floor(visibleCols * 0.2));
     const k = snap || dt <= 0 ? 1 : 1 - Math.exp(-dt * 9);
     cam.y += (ty - cam.y) * k; cam.x += (tx2 - cam.x) * k;
     if (Math.abs(cam.y - ty) < 0.002) cam.y = ty;
@@ -217,12 +244,17 @@ export class Renderer {
       if (opts.lineNumbers !== false) {
         ctx.fillStyle = li === curLine ? theme.gutterActive : theme.gutter;
         ctx.textAlign = 'right';
-        ctx.fillText(String(li + 1), codeX - 28 * s, mid);
+        ctx.fillText(String(li + 1), codeX - (tall ? 18 : 28) * s, mid);
         ctx.textAlign = 'left';
       }
       // tokens
       ctx.save();
-      ctx.beginPath(); ctx.rect(codeX - 2, y, codeW + 4, lineH); ctx.clip();
+      ctx.beginPath(); ctx.rect(codeX - 12, y, codeW + 14, lineH); ctx.clip();
+      if (md && li !== curLine) {
+        drawMarkdownLine(ctx, lines[li], md[li], { theme, codeX, codeW, y, lineH, mid, charW, fontPx, mono: FONT_STACK, xShift });
+        ctx.restore();
+        continue;
+      }
       let col = 0;
       const { tokens } = tokenizeLine(lines[li], lang, states[li]);
       for (const [text, cls] of tokens) {
@@ -255,15 +287,35 @@ export class Renderer {
     if (frame === 'window') ctx.restore();
 
     // watermark
-    if (opts.watermark) {
-      ctx.font = `600 ${Math.round(18 * s)}px ${UI_STACK}`;
-      ctx.textAlign = 'right';
-      ctx.fillStyle = withAlpha(theme.fg, 0.45);
-      ctx.fillText('▶ Pawplay', W - (frame === 'window' ? x0 + 22 * s : 22 * s), H - (frame === 'window' ? Math.round(H * 0.075) / 2 : 22 * s));
+    {
+      if (tall) {
+        ctx.font = `600 ${Math.round(30 * s)}px ${UI_STACK}`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.55)';
+        const bottom = frame === 'window' ? (H - (y0 + wh)) / 2 + y0 + wh : H - 75 * s;
+        ctx.fillText('made with Pawplay ▶', W / 2, bottom);
+      } else {
+        ctx.font = `600 ${Math.round(19 * s)}px ${UI_STACK}`;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.5)';
+        ctx.fillText('made with Pawplay ▶', W - (frame === 'window' ? x0 + 6 * s : 22 * s), H - (frame === 'window' ? (H - y0 - wh) / 2 : 20 * s));
+      }
       ctx.textAlign = 'left';
     }
     ctx.restore();
   }
+}
+
+function wrapText(ctx, text, maxW) {
+  const words = String(text).split(/\s+/);
+  const out = [];
+  let cur = '';
+  for (const w of words) {
+    const next = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(next).width > maxW && cur) { out.push(cur); cur = w; } else cur = next;
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 
 function lineRanges(raw, a, b) {

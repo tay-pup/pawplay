@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 — Redesign, vertical video and MP4 everywhere
+
+- **New sidebar:** one big Record button, clear sections, typing-style presets (Careful, Natural, Messy, Fast), cleaner recordings list.
+- **New Settings page** with live previews: video look, exporting, typing style, recording and playback.
+- **Redesigned player:** side panel with theme chips, shape, layout, text size, title and clips.
+- **Vertical 9:16 video** for TikTok, YouTube Shorts and Reels, plus an optional big title above the code.
+- **MP4 by default**, so it plays everywhere. Pawplay includes its own MP4 encoder for VS Code builds that can't make MP4 themselves. WebM is still available in Settings.
+- **Export folder:** videos save straight to Videos/Pawplay (changeable, or ask every time). "My videos" opens it.
+- **Markdown is formatted** in the player and videos: headings, bold, code, checkboxes, quotes, tables and code blocks.
+- The "made with Pawplay" badge is now on every export.
+- "Frame" is now called **Layout**: Floating window or Full editor.
+
 ## 1.1.0 — Sidebar, player and exports
 
 - New Pawplay sidebar (play-paw icon): record, pause, auto-type, library and export settings, with live status and progress bars.

@@ -1,0 +1,31 @@
+body { display: flex; min-height: 100vh; background: var(--vscode-editor-background); }
+nav { position: sticky; top: 0; height: 100vh; width: 200px; flex: 0 0 auto; padding: 18px 10px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--pp-line); }
+nav .brand { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; }
+nav .brand .codicon { color: var(--pp-accent); font-size: 18px; }
+nav a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; color: var(--pp-fg); text-decoration: none; opacity: .8; }
+nav a:hover { background: var(--pp-card-hover); opacity: 1; }
+nav a.on { background: var(--pp-card); opacity: 1; font-weight: 600; }
+main { flex: 1; min-width: 0; max-width: 820px; padding: 10px 32px 80px; }
+section { padding-top: 22px; }
+section + section { border-top: 1px solid var(--pp-line); margin-top: 30px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--pp-muted); margin: 22px 0 8px; }
+p { margin: 0 0 6px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+.tiles.two { grid-template-columns: 1fr 1fr; }
+.tiles.three { grid-template-columns: repeat(3, 1fr); }
+.themes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.themes .tile { padding: 6px; }
+.themes .tile b { padding: 2px 4px 2px; }
+.previewWrap { margin: 16px 0 0; border-radius: 10px; overflow: hidden; background: var(--pp-card); display: grid; place-items: center; padding: 10px; }
+#preview { display: block; max-width: 100%; max-height: 340px; border-radius: 6px; }
+.shape { display: inline-block; border: 1.5px solid currentColor; border-radius: 2px; opacity: .8; }
+.shape.wide { width: 16px; height: 9px; }
+.shape.tall { width: 9px; height: 15px; }
+.folder { padding: 8px 10px; }
+.mono { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sliders { margin-top: 14px; display: grid; gap: 14px; }
+.switch { margin-top: 12px; max-width: 560px; }
+.lock { margin-top: 14px; max-width: 560px; }
+.slider { margin-top: 10px; }
+@media (max-width: 720px) { nav { display: none; } .grid2, .tiles.two, .tiles.three, .themes { grid-template-columns: 1fr; } main { padding: 10px 16px 60px; } }

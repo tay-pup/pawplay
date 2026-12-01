@@ -1,0 +1,77 @@
+/* Pawplay shared UI: built on VS Code theme colours so it fits every theme */
+:root {
+  --pp-accent: var(--vscode-button-background);
+  --pp-accent-fg: var(--vscode-button-foreground);
+  --pp-fg: var(--vscode-foreground);
+  --pp-muted: var(--vscode-descriptionForeground, rgba(128,128,128,.9));
+  --pp-card: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
+  --pp-card-hover: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+  --pp-line: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+  --pp-rec: #f14c4c;
+  --pp-radius: 8px;
+}
+* { box-sizing: border-box; }
+body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--pp-fg); margin: 0; }
+.hidden { display: none !important; }
+.muted { color: var(--pp-muted); }
+.small { font-size: 11.5px; }
+
+/* buttons */
+.btn { font: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; white-space: nowrap; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); line-height: 1.2; }
+.btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.btn:focus-visible, .seg button:focus-visible, .tile:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.btn.primary { color: var(--pp-accent-fg); background: var(--pp-accent); font-weight: 600; }
+.btn.primary:hover { background: var(--vscode-button-hoverBackground); }
+.btn.ghost { background: transparent; color: var(--pp-fg); }
+.btn.ghost:hover { background: var(--pp-card-hover); }
+.btn.danger { color: #fff; background: var(--pp-rec); }
+.btn.block { width: 100%; }
+.btn.lg { padding: 9px 14px; font-size: 13.5px; }
+.btn.icon { padding: 5px 7px; }
+.btn:disabled { opacity: .45; cursor: default; }
+.link { background: none; border: none; color: var(--vscode-textLink-foreground); cursor: pointer; padding: 0; font: inherit; }
+.link:hover { text-decoration: underline; }
+
+/* segmented choice */
+.seg { display: flex; padding: 3px; gap: 3px; border-radius: 7px; background: var(--pp-card); }
+.seg button { flex: 1; font: inherit; font-size: 12px; border: none; border-radius: 5px; padding: 5px 6px; background: transparent; color: var(--pp-fg); cursor: pointer; opacity: .8; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.seg button:hover { background: var(--pp-card-hover); opacity: 1; }
+.seg button:disabled { opacity: .35; cursor: default; background: transparent; }
+.seg button.on { background: var(--pp-accent); color: var(--pp-accent-fg); opacity: 1; font-weight: 600; }
+
+/* cards & sections */
+.card { background: var(--pp-card); border-radius: var(--pp-radius); padding: 12px; }
+.label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--pp-muted); display: flex; align-items: center; gap: 6px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+.stack > * + * { margin-top: 10px; }
+
+/* switch */
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; padding: 4px 0; }
+.switch input { appearance: none; width: 30px; height: 17px; border-radius: 9px; background: var(--pp-line); position: relative; cursor: pointer; flex: 0 0 auto; transition: background .15s; margin: 0; }
+.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--pp-fg); opacity: .8; transition: transform .15s; }
+.switch input:checked { background: var(--pp-accent); }
+.switch input:checked::after { transform: translateX(13px); background: var(--pp-accent-fg); opacity: 1; }
+
+/* slider row */
+.slider { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
+.slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--pp-accent); margin: 0; }
+.slider output { font-variant-numeric: tabular-nums; color: var(--pp-muted); font-size: 12px; }
+
+select, input[type=text] { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--pp-line)); border-radius: 5px; padding: 5px 7px; }
+select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border-color: var(--vscode-dropdown-border, var(--pp-line)); }
+
+/* tiles (choice cards) */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.tile { font: inherit; color: var(--pp-fg); text-align: left; background: var(--pp-card); border: 1.5px solid transparent; border-radius: var(--pp-radius); padding: 9px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.tile:hover { background: var(--pp-card-hover); }
+.tile.on { border-color: var(--pp-accent); background: color-mix(in srgb, var(--pp-accent) 10%, transparent); }
+.tile b { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+.tile span { font-size: 11.5px; color: var(--pp-muted); line-height: 1.35; }
+.tile canvas { width: 100%; border-radius: 5px; display: block; }
+
+/* progress */
+.track { height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--vscode-progressBar-background, #0078d4) 22%, transparent); }
+.track > div { height: 100%; width: 0; background: var(--vscode-progressBar-background, #0078d4); transition: width .25s; }
+
+.lock { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--pp-card); font-size: 12px; }

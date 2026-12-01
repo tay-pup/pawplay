@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -130,6 +130,12 @@
         "command": "pawplay.replayRecording",
         "title": "Show Recordings",
         "category": "Pawplay"
+      },
+      {
+        "command": "pawplay.openSettings",
+        "title": "Open Settings",
+        "category": "Pawplay",
+        "icon": "$(settings-gear)"
       }
     ],
     "menus": {
@@ -180,6 +186,13 @@
           "command": "pawplay.autoReplaySelection",
           "when": "!pawplay.playing && editorHasSelection",
           "group": "pawplay@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pawplay.openSettings",
+          "when": "view == pawplay.sidebar",
+          "group": "navigation"
         }
       ]
     },
@@ -332,13 +345,17 @@
         "pawplay.export.format": {
           "type": "string",
           "enum": [
-            "webm",
-            "mp4",
+            "video",
             "gif",
             "pawplay"
           ],
-          "default": "webm",
-          "description": "Default export format. MP4 only works where VS Code supports H.264 encoding."
+          "enumDescriptions": [
+            "A video file (MP4 by default)",
+            "An animated GIF",
+            "The recording itself, as a .pawplay file"
+          ],
+          "default": "video",
+          "description": "Default export format."
         },
         "pawplay.export.resolution": {
           "type": "string",
@@ -357,7 +374,7 @@
             30,
             60
           ],
-          "default": 30,
+          "default": 60,
           "description": "Default export frame rate. GIFs top out at 50."
         },
         "pawplay.export.speed": {
@@ -387,11 +404,11 @@
             "full"
           ],
           "enumDescriptions": [
-            "A window with traffic-light buttons on a soft backdrop",
-            "The editor fills the whole frame"
+            "Floating window: code in a window on a soft backdrop",
+            "Full editor: code fills the whole frame"
           ],
           "default": "window",
-          "description": "Frame style for the player and exports."
+          "description": "Layout of the player and exported videos."
         },
         "pawplay.view.fontSize": {
           "type": "number",
@@ -405,10 +422,51 @@
           "default": true,
           "description": "Show line numbers in the player and exports."
         },
-        "pawplay.view.watermark": {
+        "pawplay.view.aspect": {
+          "type": "string",
+          "enum": [
+            "wide",
+            "tall"
+          ],
+          "enumDescriptions": [
+            "16:9 for YouTube, Reddit, Twitter",
+            "9:16 vertical for TikTok, YouTube Shorts, Instagram Reels"
+          ],
+          "default": "wide",
+          "description": "Shape of the player and exported videos."
+        },
+        "pawplay.view.title": {
+          "type": "string",
+          "default": "",
+          "description": "Optional big title shown above the code in the player and exports."
+        },
+        "pawplay.export.videoType": {
+          "type": "string",
+          "enum": [
+            "mp4",
+            "webm"
+          ],
+          "enumDescriptions": [
+            "MP4 (H.264): plays everywhere",
+            "WebM: smaller and faster to make, but not every player opens it"
+          ],
+          "default": "mp4",
+          "description": "File type for video exports."
+        },
+        "pawplay.export.folder": {
+          "type": "string",
+          "default": "",
+          "description": "Folder exports are saved to. Empty = Videos/Pawplay in your home folder."
+        },
+        "pawplay.export.askWhere": {
           "type": "boolean",
           "default": false,
-          "description": "Add a small Pawplay mark in the corner of exports."
+          "description": "Ask where to save every time instead of using the export folder."
+        },
+        "pawplay.view.formatMarkdown": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Markdown formatted (headings, bold, tables) in the player and exports, like a live preview."
         }
       }
     },

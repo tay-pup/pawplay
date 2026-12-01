@@ -5,4 +5,5 @@ images/**
 .gitignore
 *.vsix
 *-test.html
+settings.json
 media/vendor/codicon.csv
