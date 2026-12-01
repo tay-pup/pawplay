@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in Pawplay didn't work or looked wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: One or two sentences. A screenshot or short clip helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where?
+      options: [Recording, Auto-type, Player, Export (video), Export (GIF), Export (.pawplay), Sidebar, Editor-tab replay, Other]
+    validations:
+      required: true
+  - type: input
+    id: lang
+    attributes:
+      label: Language / file type
+      placeholder: e.g. C#, Python, Markdown
+  - type: input
+    id: version
+    attributes:
+      label: Pawplay and VS Code versions
+      placeholder: e.g. Pawplay 1.1.0, VS Code 1.96 on Windows 11
