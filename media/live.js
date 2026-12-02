@@ -306,8 +306,9 @@ const SNAPSHOT_JS = `(function(){
   send();
 })();`;
 
-// Runs first in the page. Silences half-typed script errors and notes which events the page listens for.
-const HEAD_JS = `addEventListener("error",function(e){e.preventDefault()},true);addEventListener("unhandledrejection",function(e){e.preventDefault()});(function(){var L=window.__pawplayListens={},o=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(t){L[t]=1;return o.apply(this,arguments)};})();`;
+// Runs first in the page. Forms run their submit handlers but never navigate away (this listener runs last),
+// half-typed script errors are silenced, and it notes which events the page listens for.
+const HEAD_JS = `addEventListener("submit",function(e){e.preventDefault()});addEventListener("error",function(e){e.preventDefault()},true);addEventListener("unhandledrejection",function(e){e.preventDefault()});(function(){var L=window.__pawplayListens={},o=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(t){L[t]=1;return o.apply(this,arguments)};})();`;
 
 // Export only: a virtual clock, so every video frame is exactly one frame of the page's time,
 // however long the frame takes to render. Timers, requestAnimationFrame, Date, performance.now,
@@ -433,7 +434,7 @@ export class BrowserPreview {
   ensureFrame(vw, vh) {
     if (!this.frame) {
       const f = document.createElement('iframe');
-      f.setAttribute('sandbox', 'allow-scripts'); // no same-origin: the page can't reach Pawplay or your files
+      f.setAttribute('sandbox', 'allow-scripts allow-forms'); // no same-origin: the page can't reach Pawplay or your files (forms run their handlers, but never navigate: see HEAD_JS)
       f.setAttribute('aria-hidden', 'true');
       f.tabIndex = -1;
       f.style.cssText = 'position:fixed;left:0;top:0;border:0;opacity:0;pointer-events:none;z-index:-1;background:#fff;transform-origin:0 0';

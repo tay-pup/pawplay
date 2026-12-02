@@ -9,6 +9,7 @@
 - **Showcase ending:** after the code, the page goes full screen and Pawplay clicks, types, presses keys and drags in it, with a visible pointer, click ripples and keycaps. Auto mode, or write your own steps in the Live view tab.
 - Exported videos run the page on a frame-perfect virtual clock: animations, timers and canvas drawings play at their true speed, and CSS animations now show up in the browser view.
 - Canvas drawings in the browser view are drawn at full resolution.
+- Fixed: forms in the browser view now run their submit handlers (the page still can't navigate away).
 - Fixed: pages using `100vh`/`100vw` or `@media` widths were laid out for the size of the video instead of the page (full-height layouts and responsive pages now look right).
 - Live view understands folders: `css/style.css`, `../js/app.js` and friends are linked properly, and *Run it for real* keeps subfolders (C/C++ headers in other folders are found too).
 
