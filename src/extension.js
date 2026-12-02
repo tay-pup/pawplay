@@ -17,7 +17,8 @@ const SETTING_KEYS = [
   'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed',
   'export.format', 'export.videoType', 'export.resolution', 'export.fps', 'export.speed', 'export.askWhere', 'export.folder',
   'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown',
-  'live.mode', 'live.shell', 'live.size', 'live.fontSize'
+  'live.mode', 'live.shell', 'live.size', 'live.fontSize', 'live.runJs',
+  'view.zoom', 'cards.intro', 'cards.introTitle', 'cards.outro', 'cards.handle'
 ];
 
 let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;

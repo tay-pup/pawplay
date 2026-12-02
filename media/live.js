@@ -170,8 +170,57 @@ function drawTerminal(ctx, r, env, term, tau) {
 // ---------- browser ----------
 const PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" rx="16" fill="#d9d4e8"/><g fill="#8f86a8"><ellipse cx="38" cy="52" rx="9" ry="11"/><ellipse cx="55" cy="38" rx="9" ry="12"/><ellipse cx="72" cy="38" rx="9" ry="12"/><ellipse cx="88" cy="52" rx="9" ry="11"/><path d="M63 58c-10 0-21 13-21 23 0 7 5 10 10 10 5 0 7-3 11-3s7 3 11 3c6 0 10-3 10-10 0-10-11-23-21-23z"/></g></svg>');
 
+// Snapshot script injected into the running page: sends its current DOM (with canvas
+// drawings and form values baked in) to Pawplay whenever something changes.
+const SNAPSHOT_JS = `(function(){
+  var ID = __PAWPLAY_ID__, timer = null;
+  function send(){
+    try {
+      var clone = document.documentElement.cloneNode(true);
+      var cs = document.querySelectorAll('canvas'), cd = clone.querySelectorAll('canvas');
+      for (var i = 0; i < cs.length && i < cd.length; i++) {
+        try { var im = document.createElement('img'); im.src = cs[i].toDataURL(); var r = cs[i].getBoundingClientRect();
+          im.setAttribute('style', 'width:' + r.width + 'px;height:' + r.height + 'px;' + (cs[i].getAttribute('style') || ''));
+          if (cs[i].className) im.className = cs[i].className; cd[i].replaceWith(im); } catch (e) {}
+      }
+      var fs = document.querySelectorAll('input,textarea,select'), fd = clone.querySelectorAll('input,textarea,select');
+      for (var j = 0; j < fs.length && j < fd.length; j++) {
+        var a = fs[j], b = fd[j];
+        if (a.tagName === 'TEXTAREA') b.textContent = a.value;
+        else if (a.tagName === 'SELECT') { for (var k = 0; k < b.options.length; k++) { if (k === a.selectedIndex) b.options[k].setAttribute('selected', ''); else b.options[k].removeAttribute('selected'); } }
+        else if (a.type === 'checkbox' || a.type === 'radio') { if (a.checked) b.setAttribute('checked', ''); else b.removeAttribute('checked'); }
+        else b.setAttribute('value', a.value);
+      }
+      var ss = clone.querySelectorAll('script'); for (var q = 0; q < ss.length; q++) ss[q].remove();
+      parent.postMessage({ pawplaySnapshot: true, id: ID, html: '<!DOCTYPE html>' + clone.outerHTML }, '*');
+    } catch (e) {}
+  }
+  function soon(){ if (!timer) timer = setTimeout(function(){ timer = null; send(); }, 50); }
+  new MutationObserver(soon).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener('input', soon, true); addEventListener('change', soon, true); addEventListener('resize', soon);
+  addEventListener('load', send);
+  addEventListener('keydown', function(e){ if (e.key === 'Escape') parent.postMessage({ pawplayEscape: true, id: ID }, '*'); }, true);
+  setInterval(send, 350);
+  send();
+})();`;
+
 export class BrowserPreview {
-  constructor() { this.img = null; this.key = ''; this.pending = null; this.htmlName = 'index.html'; }
+  constructor(opts = {}) {
+    this.img = null; this.key = ''; this.pending = null; this.htmlName = 'index.html';
+    this.runJs = opts.runJs !== false && typeof document !== 'undefined';
+    this.frame = null; this.loadId = 0; this.loadedSource = null; this.snapshot = null; this.snapshotId = -1;
+    this.lastLoadWall = -1e9; this.lastLoadModel = -1e9; this.reloadTimer = null; this.waiters = [];
+    this.onMessage = (e) => {
+      if (!this.frame || e.source !== this.frame.contentWindow) return;
+      const d = e.data;
+      if (d && d.pawplayEscape === true) { if (this.onEscape) this.onEscape(); return; }
+      if (!d || d.pawplaySnapshot !== true || typeof d.html !== 'string' || d.id !== this.loadId) return;
+      this.snapshot = d.html.slice(0, 4e6);
+      this.snapshotId = d.id;
+      const w = this.waiters; this.waiters = [];
+      w.forEach((fn) => fn());
+    };
+  }
 
   static htmlIndex(model) {
     const idx = model.files.map((f, i) => [f, i]).filter(([f]) => /\.html?$/i.test(f.name));
@@ -181,52 +230,152 @@ export class BrowserPreview {
     return (seen[0] || idx[0])[1];
   }
 
-  buildXhtml(model) {
+  // the page as written so far, with the recording's CSS (and JS) files wired in
+  pageDoc(model, withScripts) {
     const hi = BrowserPreview.htmlIndex(model);
     if (hi < 0) return null;
     this.htmlName = model.files[hi].name;
-    const css = new Map();
-    model.files.forEach((f, i) => { if (/\.css$/i.test(f.name)) css.set(f.name.toLowerCase(), model.texts[i] || ''); });
+    const css = new Map(), js = new Map();
+    model.files.forEach((f, i) => {
+      if (/\.css$/i.test(f.name)) css.set(f.name.toLowerCase(), model.texts[i] || '');
+      if (/\.m?js$/i.test(f.name)) js.set(f.name.toLowerCase(), model.texts[i] || '');
+    });
     let src = model.texts[hi] || '';
     if (!/<body[\s>]/i.test(src)) src = `<body>${src}</body>`;
     const doc = new DOMParser().parseFromString(src, 'text/html');
-    doc.querySelectorAll('script, iframe, video, audio, object, embed, noscript').forEach((n) => n.remove());
+    doc.querySelectorAll('iframe, video, audio, object, embed, noscript, base, meta[http-equiv]').forEach((n) => n.remove());
+    doc.querySelectorAll('script').forEach((sc) => {
+      if (!withScripts) { sc.remove(); return; }
+      const srcAttr = sc.getAttribute('src');
+      if (srcAttr) {
+        const name = srcAttr.split(/[?#]/)[0].split('/').pop().toLowerCase();
+        if (js.has(name)) { sc.removeAttribute('src'); sc.textContent = js.get(name); } else sc.remove();
+      }
+    });
     const linked = new Set();
     doc.querySelectorAll('link').forEach((l) => {
       const href = (l.getAttribute('href') || '').split(/[?#]/)[0].split('/').pop().toLowerCase();
       if (css.has(href)) { const st = doc.createElement('style'); st.textContent = css.get(href); l.replaceWith(st); linked.add(href); }
       else l.remove();
     });
-    // a stylesheet being written before it's linked still shows, like a dev server would after linking
     for (const [name, text] of css) if (!linked.has(name)) { const st = doc.createElement('style'); st.textContent = text; doc.head.appendChild(st); }
     doc.querySelectorAll('img').forEach((im) => { const s0 = im.getAttribute('src') || ''; if (!s0.startsWith('data:')) im.setAttribute('src', PLACEHOLDER); });
-    doc.querySelectorAll('[style]').forEach((el) => el.setAttribute('style', el.getAttribute('style').replace(/url\([^)]*\)/g, 'none')));
     const base = doc.createElement('style');
     base.textContent = 'html{background:#fff;color:#111;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif}body{margin:8px}';
     doc.head.insertBefore(base, doc.head.firstChild);
+    return doc;
+  }
+
+  // turn any HTML into well-formed XHTML that can be drawn as an image (scripts never run in images)
+  static toXhtml(docOrHtml) {
+    const doc = typeof docOrHtml === 'string' ? new DOMParser().parseFromString(docOrHtml, 'text/html') : docOrHtml;
+    doc.querySelectorAll('script, iframe, object, embed').forEach((n) => n.remove());
+    doc.querySelectorAll('img').forEach((im) => { const s0 = im.getAttribute('src') || ''; if (!s0.startsWith('data:')) im.setAttribute('src', PLACEHOLDER); });
+    doc.querySelectorAll('[style]').forEach((el) => el.setAttribute('style', el.getAttribute('style').replace(/url\((?!["']?data:)[^)]*\)/g, 'none')));
     return new XMLSerializer().serializeToString(doc.documentElement);
   }
 
-  // start (or await) a render of the current HTML at the given size
-  update(model, w, h, phone, s = 1) {
-    const xhtml = this.buildXhtml(model);
-    if (xhtml == null) return Promise.resolve(null);
+  // ---- the sandboxed page that actually runs ----
+  ensureFrame(vw, vh) {
+    if (!this.frame) {
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-scripts'); // no same-origin: the page can't reach Pawplay or your files
+      f.setAttribute('aria-hidden', 'true');
+      f.tabIndex = -1;
+      f.style.cssText = 'position:fixed;left:0;top:0;border:0;opacity:0;pointer-events:none;z-index:-1;background:#fff;transform-origin:0 0';
+      document.body.appendChild(f);
+      window.addEventListener('message', this.onMessage);
+      this.frame = f;
+    }
+    if (!this.interacting) { this.frame.style.width = vw + 'px'; this.frame.style.height = vh + 'px'; }
+    this.vw = vw; this.vh = vh;
+  }
+
+  load(source) {
+    this.loadId++;
+    this.loadedSource = source;
+    this.lastLoadWall = performance.now();
+    const quiet = '<script>addEventListener("error",function(e){e.preventDefault()},true);addEventListener("unhandledrejection",function(e){e.preventDefault()});<\/script>';
+    source = /<head(\s[^>]*)?>/i.test(source) ? source.replace(/<head(\s[^>]*)?>/i, (m) => m + quiet) : quiet + source;
+    const page = source.replace('</body>', `<script>${SNAPSHOT_JS.replace('__PAWPLAY_ID__', String(this.loadId))}<\/script></body>`);
+    this.frame.srcdoc = /<\/body>/i.test(page) ? page : page + `<script>${SNAPSHOT_JS.replace('__PAWPLAY_ID__', String(this.loadId))}<\/script>`;
+    const id = this.loadId;
+    return new Promise((resolve) => {
+      const done = () => resolve();
+      this.waiters.push(done);
+      setTimeout(() => { if (this.snapshotId !== id) resolve(); }, 1500);
+    });
+  }
+
+  // a few ms more for a running page to settle (timers, animations) when exporting
+  settle(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+  async currentXhtml(model, vw, vh, opts) {
+    if (!this.runJs) { const d = this.pageDoc(model, false); return d ? BrowserPreview.toXhtml(d) : null; }
+    const doc = this.pageDoc(model, true);
+    if (!doc) return null;
+    this.ensureFrame(vw, vh);
+    const source = '<!DOCTYPE html>' + doc.documentElement.outerHTML;
+    if (source !== this.loadedSource && !this.interacting) {
+      if (opts.wait) {
+        // exporting: rerun the page at most every 400ms of recording time (and always at the end)
+        if (opts.modelT - this.lastLoadModel >= 400 || opts.final || this.snapshotId < 0) {
+          this.lastLoadModel = opts.modelT;
+          await this.load(source);
+          await this.settle(30);
+        }
+      } else if (performance.now() - this.lastLoadWall > 250) {
+        this.load(source);
+      } else if (!this.reloadTimer) {
+        this.reloadTimer = setTimeout(() => { this.reloadTimer = null; }, 260);
+      }
+    }
+    if (this.snapshot && this.snapshotId === this.loadId) return BrowserPreview.toXhtml(this.snapshot);
+    if (this.snapshot) return BrowserPreview.toXhtml(this.snapshot); // previous run while the new one starts
+    return BrowserPreview.toXhtml(this.pageDoc(model, false));
+  }
+
+  // start (or await) a render of the current page at the given size
+  update(model, w, h, phone, s = 1, opts = {}) {
     // page width in CSS pixels: phone-sized for narrow panes, otherwise sized to the pane so text stays readable
     const vw = phone ? 390 : Math.max(480, Math.min(1280, Math.round(w / s * 0.85)));
     const vh = Math.max(200, Math.round(vw * h / Math.max(1, w)));
-    const key = `${w}x${h}|${vw}|${xhtml}`;
-    if (key === this.key && this.img) return Promise.resolve(this.img);
-    if (this.pending && this.pending.key === key) return this.pending.p;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 0 ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${vh}">${xhtml}</foreignObject></svg>`;
-    const img = new Image();
-    const p = new Promise((resolve) => {
-      img.onload = () => { if (!this.pending || this.pending.key === key) { this.img = img; this.key = key; } resolve(img); };
-      img.onerror = () => resolve(this.img); // half-typed markup that can't render: keep the last good frame
-      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    return this.currentXhtml(model, vw, vh, opts).then((xhtml) => {
+      if (xhtml == null) return null;
+      const key = `${w}x${h}|${vw}|${xhtml}`;
+      if (key === this.key && this.img) return this.img;
+      if (this.pending && this.pending.key === key) return this.pending.p;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 0 ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${vh}">${xhtml}</foreignObject></svg>`;
+      const img = new Image();
+      const p = new Promise((resolve) => {
+        img.onload = () => { if (!this.pending || this.pending.key === key) { this.img = img; this.key = key; } resolve(img); };
+        img.onerror = () => resolve(this.img); // half-typed markup that can't render: keep the last good frame
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      });
+      this.pending = { key, p };
+      p.then(() => { if (this.pending && this.pending.key === key) this.pending = null; });
+      return p;
     });
-    this.pending = { key, p };
-    p.then(() => { if (this.pending && this.pending.key === key) this.pending = null; });
-    return p;
+  }
+
+  // put the real, running page on screen so it can be clicked (player only, while paused)
+  showInteractive(cssRect) {
+    if (!this.frame) return false;
+    this.interacting = true;
+    const scale = cssRect.w / this.vw;
+    Object.assign(this.frame.style, { left: cssRect.x + 'px', top: cssRect.y + 'px', width: this.vw + 'px', height: Math.round(cssRect.h / scale) + 'px', transform: `scale(${scale})`, opacity: '1', pointerEvents: 'auto', zIndex: '20', boxShadow: '0 0 0 2px #21c7b4' });
+    this.frame.tabIndex = 0;
+    this.frame.focus();
+    return true;
+  }
+  hideInteractive() {
+    if (!this.frame) return;
+    this.interacting = false;
+    Object.assign(this.frame.style, { left: '0', top: '0', transform: '', opacity: '0', pointerEvents: 'none', zIndex: '-1', boxShadow: '', width: this.vw + 'px', height: this.vh + 'px' });
+    this.frame.tabIndex = -1;
+  }
+  dispose() {
+    if (this.frame) { window.removeEventListener('message', this.onMessage); this.frame.remove(); this.frame = null; }
   }
 }
 
@@ -261,7 +410,7 @@ function drawBrowser(ctx, r, env, preview) {
 export class LiveController {
   constructor(tape, model, settings) {
     this.tape = tape; this.model = model;
-    this.browser = new BrowserPreview();
+    this.browser = new BrowserPreview({ runJs: (settings || {})['live.runJs'] !== false });
     this.terminal = new Terminal((tape.terminal && tape.terminal.script) || '');
     this.apply(settings || {});
   }
@@ -270,6 +419,7 @@ export class LiveController {
     this.mode = settings['live.mode'] || 'auto';
     this.shell = settings['live.shell'] || 'bash';
     this.fontSize = +settings['live.fontSize'] || 24;
+    if (this.browser) this.browser.runJs = settings['live.runJs'] !== false;
   }
   setScript(script) { this.terminal.setScript(script); }
   hasHtml() { return this.model.files.some((f) => /\.html?$/i.test(f.name)); }
@@ -285,7 +435,7 @@ export class LiveController {
   termStart() { return this.model.duration + 600; }
 
   // rect is known only at draw time; the renderer calls back with it
-  frameOpts(t, waitList) {
+  frameOpts(t, waitList, info = {}) {
     const k = this.kind();
     if (!k) return null;
     return {
@@ -295,8 +445,9 @@ export class LiveController {
         if (k === 'terminal') drawTerminal(ctx, r, e, this.terminal, t - this.termStart());
         else {
           const phone = r.w / r.h < 0.9;
-          const p = this.browser.update(this.model, r.w, r.h - Math.round(58 * env.s), phone, env.s);
+          const p = this.browser.update(this.model, r.w, r.h - Math.round(58 * env.s), phone, env.s, { wait: !!waitList, modelT: t, final: info.final });
           if (waitList) waitList.push(p);
+          this.lastBrowserRect = { x: r.x, y: r.y + Math.round(58 * env.s), w: r.w, h: r.h - Math.round(58 * env.s) };
           drawBrowser(ctx, r, e, this.browser);
         }
       }

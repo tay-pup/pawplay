@@ -57,7 +57,10 @@ Type out a **whole file**, several files, or just a **selection** (perfect for s
 
 Turn on **Live view** and Pawplay shows the result next to the code, in the player and in every video you export:
 
-- **Browser** for HTML and CSS: the page builds itself as the code is typed, in a real browser frame. Stylesheets linked from your HTML are picked up automatically. (JavaScript doesn't run in the preview, and images show as placeholders.)
+- **Browser** for HTML, CSS and JavaScript: the page builds itself as the code is typed, in a real browser frame. Linked stylesheets and scripts are picked up automatically, and the page's JavaScript really runs, so lists built in code, canvas drawings and live counters all show up in the video. The page runs sealed off from your files and the internet. Images show as placeholders.
+- **Try the page:** pause, click **Try the page** in the Live view tab, and the real running page appears over the preview so you can click buttons and type into it. Press **Esc** or **Done trying** to go back.
+
+<img src="images/try-page.png" alt="Trying the real running page inside the Pawplay player" width="860">
 - **Terminal** for everything else: once the code is finished, a styled terminal "runs" it: the command is typed, the output prints, and inputs get typed in. It always plays at normal speed, even in a 250x video, so people can read it.
 
 **Run it for real** fills the terminal with your program's **actual output**. Pawplay runs your finished code with the tools on your PC and types in any answers you give it:
@@ -88,7 +91,11 @@ Click **Export** and choose:
 | **GIF** | For READMEs and Discord |
 | **Recording** | A `.pawplay` file anyone with Pawplay can open and replay |
 
-Quality **480p–1440p**, **30 or 60 fps**, any speed, whole recording or just your clip. Videos are drawn frame by frame, so they're perfectly smooth. Every export carries a small "made with Pawplay" badge.
+Quality **480p–1440p**, **30 or 60 fps**, any speed, whole recording or just your clip.
+
+**Intro and end cards:** videos open with a title card (title, languages and files) and close with a "made with Pawplay" card that can show your handle. Both are on by default; switch them off or change the text in the export window or in Settings.
+
+**Zoom & focus:** in the player's Look tab, pick **Gentle** or **Strong** and the camera smoothly zooms in on the line being typed, then eases back out when typing pauses. Made for vertical videos. Videos are drawn frame by frame, so they're perfectly smooth. Every export carries a small "made with Pawplay" badge.
 
 Exports go straight into **Videos/Pawplay** in your home folder (change it in Settings, or turn on "ask every time"). **My videos** at the bottom of the sidebar opens that folder.
 

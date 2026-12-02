@@ -3,6 +3,7 @@ import { Renderer, THEMES, matchTheme } from './render.js';
 import { exportTape, supportedFormats, estimate, frameSize } from './export.js';
 import { bindChoice, setChoice, SPEEDS } from './ui.js';
 import { LiveController, defaultScript } from './live.js';
+import { introInfo } from './cards.js';
 
 const vscode = acquireVsCodeApi();
 const $ = (id) => document.getElementById(id);
@@ -11,7 +12,7 @@ const canvas = $('view');
 const ctx = canvas.getContext('2d', { alpha: false });
 const renderer = new Renderer();
 
-let model = null, tape = null, settings = {}, formats = null, folder = '', live = null;
+let model = null, tape = null, settings = {}, formats = null, folder = '', live = null, recName = '', interacting = false;
 let t = 0, playing = false, speed = 1, lastFrame = 0, trim = null, exporting = false, cancelFlag = false, scrubbing = false;
 let ex = { format: 'video', res: '1080', fps: 60, speed: 1, part: 'all' };
 
@@ -19,7 +20,7 @@ const tall = () => settings['view.aspect'] === 'tall';
 const themeOf = (id) => (id === 'match' || !THEMES[id] ? matchTheme(getComputedStyle(document.documentElement)) : THEMES[id]);
 const theme = () => themeOf(settings['view.theme'] || 'match');
 const liveSplit = () => 1 - (+settings['live.size'] || 45) / 100;
-const view = () => ({ liveSplit: liveSplit(), frame: settings['view.frame'] || 'window', fontSize: +settings['view.fontSize'] || 30, lineNumbers: settings['view.lineNumbers'] !== false, tabs: true, caption: (settings['view.title'] || '').trim(), formatMarkdown: settings['view.formatMarkdown'] !== false });
+const view = () => ({ zoom: interacting ? 'off' : (settings['view.zoom'] || 'off'), liveSplit: liveSplit(), frame: settings['view.frame'] || 'window', fontSize: +settings['view.fontSize'] || 30, lineNumbers: settings['view.lineNumbers'] !== false, tabs: true, caption: (settings['view.title'] || '').trim(), formatMarkdown: settings['view.formatMarkdown'] !== false });
 const total = () => model.duration + (live ? live.extra() : 0);
 const range = () => (trim ? [trim[0], trim[1]] : [0, total()]);
 const set = (key, value) => { settings[key] = value; send('setting', { key, value }); };
@@ -54,6 +55,7 @@ function paintPlay() {
   $('play').innerHTML = `<i class="codicon codicon-${playing ? 'debug-pause' : 'play'}"></i>`;
 }
 function togglePlay() {
+  if (interacting) stopTrying();
   const [a, b] = range();
   if (!playing && t >= b - 1) { t = a; renderer.resetCamera(); }
   if (!playing && t < a) t = a;
@@ -112,6 +114,7 @@ function initControls() {
   setChoice($('themes'), settings['view.theme'] || 'match');
   setChoice($('aspect'), settings['view.aspect'] || 'wide');
   setChoice($('frame'), settings['view.frame'] || 'window');
+  setChoice($('zoom'), settings['view.zoom'] || 'off');
   $('fontSize').value = settings['view.fontSize'] || 30; $('fontOut').textContent = $('fontSize').value + ' px';
   $('videoTitle').value = settings['view.title'] || '';
   $('lineNumbers').checked = settings['view.lineNumbers'] !== false;
@@ -122,6 +125,7 @@ function initControls() {
 
   bindChoice($('aspect'), (v) => { set('view.aspect', v); renderer.resetCamera(); fit(); });
   bindChoice($('frame'), (v) => set('view.frame', v));
+  bindChoice($('zoom'), (v) => { set('view.zoom', v); renderer.resetCamera(); });
   $('fontSize').oninput = (e) => { set('view.fontSize', +e.target.value); $('fontOut').textContent = e.target.value + ' px'; };
   $('videoTitle').oninput = (e) => set('view.title', e.target.value);
   $('lineNumbers').onchange = (e) => set('view.lineNumbers', e.target.checked);
@@ -151,6 +155,9 @@ function initControls() {
   $('script').oninput = () => { live.setScript($('script').value); paintLive(); saveTerminal(); };
   $('inputs').oninput = saveTerminal;
   $('runReal').onclick = runForReal;
+  $('runJs').onchange = (e) => { set('live.runJs', e.target.checked); live.apply(settings); paintLive(); };
+  $('tryPage').onclick = startTrying;
+  $('tryDone').onclick = stopTrying;
 
   bindChoice($('exFormat'), (v) => { ex.format = v; set('export.format', v); paintExport(); });
   bindChoice($('exRes'), (v) => { ex.res = v; set('export.resolution', v); paintExport(); });
@@ -159,12 +166,17 @@ function initControls() {
   $('exSpeed').innerHTML = SPEEDS.map((s) => `<option value="${s}">${s === 1 ? '1x (real time)' : s + 'x'}</option>`).join('');
   $('exSpeed').onchange = (e) => { ex.speed = +e.target.value; set('export.speed', ex.speed); paintExport(); };
   $('exChange').onclick = () => send('pickFolder');
+  $('exIntro').onchange = (e) => { set('cards.intro', e.target.checked); paintExport(); };
+  $('exOutro').onchange = (e) => { set('cards.outro', e.target.checked); paintExport(); };
+  $('exIntroTitle').oninput = (e) => set('cards.introTitle', e.target.value);
+  $('exHandle').oninput = (e) => set('cards.handle', e.target.value);
   $('exportGo').onclick = runExport;
   $('exportCancel').onclick = () => { if (exporting) cancelFlag = true; else $('exportDlg').close(); };
   $('exportX').onclick = () => { if (exporting) cancelFlag = true; else $('exportDlg').close(); };
 
   window.addEventListener('keydown', (e) => {
     if (['INPUT', 'SELECT'].includes(e.target.tagName) || $('exportDlg').open) return;
+    if (e.key === 'Escape' && interacting) { stopTrying(); return; }
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.key === 'ArrowRight') t = Math.min(range()[1], t + 5000 * Math.max(1, speed / 5));
     if (e.key === 'ArrowLeft') t = Math.max(range()[0], t - 5000 * Math.max(1, speed / 5));
@@ -185,8 +197,10 @@ function paintLive() {
   const kind = live.kind();
   $('termOpts').classList.toggle('hidden', mode === 'off' || mode === 'browser' || (mode === 'auto' && html));
   $('browserOpts').classList.toggle('hidden', !(html && (mode === 'auto' || mode === 'browser')));
+  $('runJs').checked = settings['live.runJs'] !== false;
+  $('tryPage').disabled = !(settings['live.runJs'] !== false && kind === 'browser');
   $('liveHint').textContent = mode === 'off' ? 'Only the code is shown.'
-    : kind === 'browser' ? 'Showing a live browser: the page builds as the HTML and CSS are typed.'
+    : kind === 'browser' ? (settings['live.runJs'] !== false ? 'Showing a live browser: the page builds as it\'s typed, and its JavaScript runs.' : 'Showing a live browser: the page builds as the HTML and CSS are typed.')
     : kind === 'terminal' ? (live.terminal.empty ? 'Showing an empty terminal. Click Run it for real, or write a script.' : 'The terminal runs the program once the code is finished.')
     : mode === 'browser' ? 'This recording has no HTML file, so there is nothing to preview.'
     : 'Nothing to show yet. Click Run it for real (or write a script) to add a terminal.';
@@ -210,6 +224,31 @@ async function runForReal() {
   paintLive();
 }
 
+// ---------- try the real page ----------
+function startTrying() {
+  if (!live || live.kind() !== 'browser') return;
+  playing = false; paintPlay();
+  interacting = true;
+  renderer.zoom = null;
+  // wait a frame so the unzoomed layout is drawn, then lay the live page over it
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const r = live.lastBrowserRect;
+    if (!r) { interacting = false; return; }
+    const box = canvas.getBoundingClientRect();
+    const k = box.width / canvas.width;
+    live.browser.onEscape = stopTrying;
+    live.browser.showInteractive({ x: box.left + r.x * k, y: box.top + r.y * k, w: r.w * k, h: r.h * k });
+    $('tryDone').classList.remove('hidden');
+  }));
+}
+function stopTrying() {
+  if (!interacting) return;
+  interacting = false;
+  live.browser.hideInteractive();
+  $('tryDone').classList.add('hidden');
+}
+window.addEventListener('resize', () => { if (interacting) stopTrying(); });
+
 // ---------- export ----------
 const videoType = () => (settings['export.videoType'] === 'webm' ? 'webm' : 'mp4');
 
@@ -225,6 +264,10 @@ async function openExport() {
   };
   setChoice($('exFormat'), ex.format); setChoice($('exRes'), ex.res); setChoice($('exFps'), ex.fps); setChoice($('exPart'), ex.part);
   $('exSpeed').value = String(ex.speed);
+  $('exIntro').checked = settings['cards.intro'] !== false;
+  $('exOutro').checked = settings['cards.outro'] !== false;
+  $('exIntroTitle').value = settings['cards.introTitle'] || '';
+  $('exHandle').value = settings['cards.handle'] || '';
   $('exPart').querySelector('[data-v="clip"]').disabled = !trim;
   $('exProgress').classList.add('hidden'); $('exLabel').textContent = ''; $('exBar').style.width = '0'; $('exDone').textContent = '';
   $('exportGo').disabled = false; $('exportCancel').textContent = 'Close';
@@ -235,12 +278,13 @@ async function openExport() {
 function paintExport() {
   const isVideo = ex.format !== 'pawplay';
   $('exVideoOpts').classList.toggle('hidden', !isVideo);
+  $('exCards').classList.toggle('hidden', !isVideo);
   $('exVideoNote').textContent = videoType() === 'webm' ? 'WebM (change in Settings)' : 'MP4, plays everywhere';
   $('exFolder').textContent = folder;
   if (!isVideo) { $('exEstimate').textContent = 'Saves the recording itself. Anyone with Pawplay can open and replay it.'; return; }
   const r = ex.part === 'clip' && trim ? trim : [0, total()];
   const fps = ex.format === 'gif' ? Math.min(ex.fps, 50) : ex.fps;
-  const est = estimate(r, ex.speed, fps, live && live.kind() === 'terminal' ? live.termStart() - 300 : null);
+  const est = estimate(r, ex.speed, fps, live && live.kind() === 'terminal' ? live.termStart() - 300 : null, { intro: $('exIntro').checked, outro: $('exOutro').checked });
   const [W, H] = frameSize(ex.res, tall() ? 'tall' : 'wide');
   let note = `${W}×${H}, ${fmtTime(est.seconds * 1000)} long.`;
   if (ex.format === 'video' && videoType() === 'mp4' && formats && !formats.mp4Fast) {
@@ -273,7 +317,12 @@ async function runExport() {
     const exportLive = new LiveController(tape, exportModel, settings);
     exportLive.setScript($('script').value);
     const r = ex.part === 'clip' && trim ? trim : [0, exportModel.duration + exportLive.extra()];
-    const out = await exportTape({ live: exportLive, model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
+    const cards = {
+      intro: $('exIntro').checked ? introInfo(Object.assign({}, tape, { name: recName }), Object.assign({}, settings, { 'cards.introTitle': $('exIntroTitle').value })) : null,
+      outro: $('exOutro').checked,
+      handle: $('exHandle').value.trim()
+    };
+    const out = await exportTape({ cards, live: exportLive, model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
     $('exLabel').textContent = 'Saving…';
     await sendFile(path, out.bytes);
     $('exLabel').textContent = '';
@@ -316,6 +365,7 @@ window.addEventListener('message', (e) => {
     trim = tape.trim && tape.trim[1] > tape.trim[0] ? tape.trim.slice() : null;
     t = trim ? trim[0] : 0;
     speed = +(settings['export.speed'] || 1);
+    recName = m.name || '';
     $('title').textContent = m.name || 'Recording';
     $('meta').textContent = `${tape.files.length} file${tape.files.length === 1 ? '' : 's'} · ${fmtTime(model.duration)} · ${tape.kind === 'auto' ? 'auto-typed' : 'recorded'}`;
     initControls(); paintTrim(); paintLive(); fit();

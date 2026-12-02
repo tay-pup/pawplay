@@ -53,3 +53,6 @@ dialog > * + * { margin-top: 14px; }
 #runStatus.ok { color: var(--vscode-testing-iconPassed, #73c991); }
 #liveMode button { padding: 5px 2px; }
 .panel { width: 290px; }
+#stage { position: relative; }
+#tryDone { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 30; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+#exIntroTitle, #exHandle { margin-top: 6px; }

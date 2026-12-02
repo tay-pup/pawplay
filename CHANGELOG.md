@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — Zoom, cards and real JavaScript
+
+- **Zoom & focus:** the camera smoothly zooms in on the line being typed and eases back out when typing pauses. Off, Gentle or Strong, in the player's Look tab and in Settings.
+- **Intro and end cards:** exported videos open with a title card (title, languages, files) and end with a "made with Pawplay" card showing your handle. Set them in the export window or Settings.
+- **Real JavaScript in the browser preview:** pages run their scripts, so lists built in code, canvas drawings and live counters appear in the player and in videos. Scripts linked with `<script src>` are picked up from the recording. The page runs sealed off from your files and the internet.
+- **Try the page:** pause and click around the real running page right inside the player. Esc or "Done trying" to go back.
+- New "Run the page's JavaScript" switch in Live view settings.
+
 ## 1.3.0 — Live view
 
 - **Live view** next to the code, in the player and in exported videos (16:9 side by side, 9:16 stacked).

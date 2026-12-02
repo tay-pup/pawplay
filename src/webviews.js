@@ -6,13 +6,15 @@ function nonce() { return crypto.randomBytes(16).toString('base64').replace(/[^\
 
 function asset(webview, extUri, ...p) { return webview.asWebviewUri(vscode.Uri.joinPath(extUri, 'media', ...p)); }
 
-function shell(webview, extUri, { title, css, script, body }) {
+function shell(webview, extUri, { title, css, script, body, runsPages }) {
   const n = nonce();
+  // the player runs your web page's JavaScript inside a sandboxed frame, which needs inline scripts
+  const scriptSrc = runsPages ? `${webview.cspSource} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'` : `'nonce-${n}' ${webview.cspSource} 'wasm-unsafe-eval'`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${n}' ${webview.cspSource} 'wasm-unsafe-eval'; worker-src blob:; media-src blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${scriptSrc}; worker-src blob:; media-src blob:; frame-src 'self' data: blob:; child-src 'self' data: blob:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${asset(webview, extUri, 'vendor', 'codicon.css')}">
 <link rel="stylesheet" href="${asset(webview, extUri, 'ui.css')}">
@@ -21,7 +23,7 @@ function shell(webview, extUri, { title, css, script, body }) {
 </head>
 <body>
 ${body}
-<script type="module" nonce="${n}" src="${asset(webview, extUri, script)}"></script>
+<script type="module" ${runsPages ? '' : `nonce="${n}"`} src="${asset(webview, extUri, script)}"></script>
 </body>
 </html>`;
 }
@@ -148,6 +150,12 @@ function settingsHtml(webview, extUri) {
         <p class="muted small">Big text above the code. Leave empty for none.</p>
       </div>
     </div>
+    <h2>Zoom &amp; focus</h2>
+    <div class="tiles" id="zoom" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <button class="tile" data-v="off"><b><i class="codicon codicon-circle-slash"></i> Off</b><span>The whole editor, all the time.</span></button>
+      <button class="tile" data-v="gentle"><b><i class="codicon codicon-zoom-in"></i> Gentle</b><span>Leans in on the line being typed.</span></button>
+      <button class="tile" data-v="strong"><b><i class="codicon codicon-zoom-in"></i> Strong</b><span>Close-up while typing. Very TikTok.</span></button>
+    </div>
     <label class="switch"><span>Line numbers</span><input type="checkbox" data-key="view.lineNumbers"></label>
     <label class="switch"><span>Format Markdown (headings, bold, tables) like a preview</span><input type="checkbox" data-key="view.formatMarkdown"></label>
     <div class="lock"><i class="codicon codicon-lock"></i><span class="grow">The "made with Pawplay" badge is always included.</span></div>
@@ -182,6 +190,14 @@ function settingsHtml(webview, extUri) {
         <div class="seg" id="videoType"><button data-v="mp4" title="Plays everywhere">MP4</button><button data-v="webm" title="Smaller and faster to make, but not every player opens it">WebM</button></div>
       </div>
     </div>
+    <h2>Intro and end cards</h2>
+    <div class="grid2">
+      <div><label class="switch"><span>Intro card (title, languages, files)</span><input type="checkbox" data-key="cards.intro"></label>
+        <input id="introTitle" type="text" placeholder="Intro title (defaults to the recording name)" style="width:100%;margin-top:6px"></div>
+      <div><label class="switch"><span>End card ("made with Pawplay")</span><input type="checkbox" data-key="cards.outro"></label>
+        <input id="handle" type="text" placeholder="Your handle on the end card, e.g. @taypup" style="width:100%;margin-top:6px"></div>
+    </div>
+    <div class="cardsPreview"><canvas id="introPreview"></canvas><canvas id="outroPreview"></canvas></div>
     <h2>Save videos to</h2>
     <div class="card row folder"><i class="codicon codicon-folder"></i><span id="folder" class="grow mono"></span><button id="openFolder" class="btn ghost small">Open</button><button id="changeFolder" class="btn small">Change…</button></div>
     <label class="switch"><span>Ask where to save every time</span><input type="checkbox" data-key="export.askWhere"></label>
@@ -202,6 +218,7 @@ function settingsHtml(webview, extUri) {
       <div><h2>Live view size</h2><div class="slider"><span>Share of the frame</span><output></output><input type="range" min="30" max="65" step="1" data-key="live.size" data-fmt="pctInt"></div></div>
     </div>
     <div class="slider"><span>Terminal text size</span><output></output><input type="range" min="14" max="40" step="1" data-key="live.fontSize" data-fmt="px"></div>
+    <label class="switch"><span>Run the page's JavaScript in the browser view (sealed off from your files and the internet)</span><input type="checkbox" data-key="live.runJs"></label>
   </section>
 
   <section id="typing">
@@ -245,7 +262,7 @@ function settingsHtml(webview, extUri) {
 // ---------------- player ----------------
 function playerHtml(webview, extUri) {
   return shell(webview, extUri, {
-    title: 'Pawplay Player', css: 'player.css', script: 'player.js',
+    title: 'Pawplay Player', css: 'player.css', script: 'player.js', runsPages: true,
     body: `
 <header class="row">
   <div class="grow ttl"><span id="title">Loading…</span><span id="meta" class="muted"></span></div>
@@ -254,7 +271,7 @@ function playerHtml(webview, extUri) {
 </header>
 <div class="body">
   <div class="stagecol">
-    <div id="stage"><canvas id="view"></canvas></div>
+    <div id="stage"><canvas id="view"></canvas><button id="tryDone" class="btn primary hidden"><i class="codicon codicon-check"></i> Done trying</button></div>
     <div class="transport">
       <button id="play" class="playbtn" title="Play / pause (Space)"><i class="codicon codicon-play"></i></button>
       <button id="restart" class="btn ghost icon" title="Back to the start"><i class="codicon codicon-debug-restart"></i></button>
@@ -275,6 +292,9 @@ function playerHtml(webview, extUri) {
         <div class="seg" id="aspect"><button data-v="wide" title="YouTube, Reddit"><span class="shape wide"></span> 16:9</button><button data-v="tall" title="TikTok, Shorts, Reels"><span class="shape tall"></span> 9:16</button></div></div>
       <div class="pblock"><div class="label">Layout</div>
         <div class="seg" id="frame"><button data-v="window">Floating window</button><button data-v="full">Full editor</button></div></div>
+      <div class="pblock"><div class="label">Zoom &amp; focus</div>
+        <div class="seg" id="zoom"><button data-v="off">Off</button><button data-v="gentle">Gentle</button><button data-v="strong">Strong</button></div>
+        <p class="muted small" style="margin:6px 0 0">Zooms in on the line being typed, then eases out.</p></div>
       <div class="pblock"><div class="slider"><span class="label">Text size</span><output id="fontOut"></output><input id="fontSize" type="range" min="16" max="56" step="1"></div></div>
       <div class="pblock"><div class="label">Title on video</div><input id="videoTitle" type="text" placeholder="Optional big title"></div>
       <div class="pblock"><label class="switch"><span>Line numbers</span><input id="lineNumbers" type="checkbox"></label></div>
@@ -306,7 +326,9 @@ function playerHtml(webview, extUri) {
         <div class="pblock"><div class="slider"><span class="label">Terminal text size</span><output id="termFontOut"></output><input id="termFont" type="range" min="14" max="40" step="1"></div></div>
       </div>
       <div id="browserOpts" class="pblock">
-        <p class="muted small" style="margin:0">The browser shows your HTML and CSS as it's typed. JavaScript doesn't run in it, and images show as placeholders.</p>
+        <label class="switch"><span>Run the page's JavaScript</span><input id="runJs" type="checkbox"></label>
+        <button id="tryPage" class="btn block" style="margin-top:8px"><i class="codicon codicon-inspect"></i> Try the page</button>
+        <p class="muted small" style="margin:6px 0 0">Pauses and lets you click around the real, running page. The page runs sealed off: it can't reach your files or the internet. Images show as placeholders.</p>
       </div>
     </div>
     <div class="tabpage hidden" data-page="clip">
@@ -336,6 +358,10 @@ function playerHtml(webview, extUri) {
       <div><div class="label">Speed</div><select id="exSpeed" style="width:100%"></select></div>
       <div><div class="label">Part</div><div class="seg" id="exPart"><button data-v="all">Whole thing</button><button data-v="clip">My clip</button></div></div>
     </div>
+  </div>
+  <div id="exCards" class="grid2">
+    <div><label class="switch"><span>Intro card</span><input id="exIntro" type="checkbox"></label><input id="exIntroTitle" type="text" placeholder="Title (defaults to the recording name)" style="width:100%"></div>
+    <div><label class="switch"><span>End card</span><input id="exOutro" type="checkbox"></label><input id="exHandle" type="text" placeholder="Your handle, e.g. @taypup" style="width:100%"></div>
   </div>
   <div class="summary card">
     <div class="row small"><i class="codicon codicon-info"></i><span id="exEstimate" class="grow"></span></div>

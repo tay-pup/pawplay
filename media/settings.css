@@ -29,3 +29,5 @@ p { margin: 0 0 6px; }
 .lock { margin-top: 14px; max-width: 560px; }
 .slider { margin-top: 10px; }
 @media (max-width: 720px) { nav { display: none; } .grid2, .tiles.two, .tiles.three, .themes { grid-template-columns: 1fr; } main { padding: 10px 16px 60px; } }
+.cardsPreview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.cardsPreview canvas { width: 100%; border-radius: 8px; display: block; }

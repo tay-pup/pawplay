@@ -1,5 +1,6 @@
 // Pawplay exporter: renders a tape frame by frame into WebM / MP4 video or a GIF.
 import { Renderer } from './render.js';
+import { drawIntro, drawOutro } from './cards.js';
 import { GIFEncoder, quantize, applyPalette } from './vendor/gifenc.js';
 
 // keyed by the short side; 'tall' swaps width and height for 9:16 video
@@ -50,11 +51,15 @@ function schedule(range, speed, fps, startHold, endHold, slowFrom) {
   return { frames, timeAt, seconds: total / 1000 };
 }
 
-export function estimate(range, speed, fps, slowFrom) {
-  return schedule(range, speed, fps, 600, 2000, slowFrom);
+export const CARD_SECONDS = { intro: 2.4, outro: 2.8 };
+
+export function estimate(range, speed, fps, slowFrom, cards) {
+  const plan = schedule(range, speed, fps, 600, 2000, slowFrom);
+  const extra = (cards && cards.intro ? CARD_SECONDS.intro : 0) + (cards && cards.outro ? CARD_SECONDS.outro : 0);
+  return { frames: plan.frames + Math.round(extra * fps), seconds: plan.seconds + extra };
 }
 
-export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live }) {
+export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live, cards }) {
   const slowFrom = live && live.kind() === 'terminal' ? live.termStart() - 300 : null;
   const [W, H] = frameSize(height, aspect);
   const softMp4 = format === 'mp4' && (forceSoftware || !(await canEncode('mp4', W, H, fps)));
@@ -68,7 +73,7 @@ export async function exportTape({ model, theme, view, format, height, aspect, f
     const t = plan.timeAt(k);
     model.seek(t);
     const waits = [];
-    const opts = Object.assign({}, view, format === 'gif' ? { blink: false } : {}, live ? { live: live.frameOpts(t, waits) } : {});
+    const opts = Object.assign({}, view, format === 'gif' ? { blink: false } : {}, live ? { live: live.frameOpts(t, waits, { final: t >= range[1] - 1 }) } : {});
     renderer.draw(ctx, W, H, model, theme, opts, 1 / f, k * 1000 / f);
     if (waits.length) {
       // the live browser view renders asynchronously: wait for this frame's page, then redraw without moving the camera
@@ -80,13 +85,37 @@ export async function exportTape({ model, theme, view, format, height, aspect, f
   model.seek(range[0] - 1);
   model.seek(range[0]);
 
-  if (format === 'gif') return exportGif({ ctx, W, H, plan, drawAt, fps: gifFps, onProgress, cancelled, model, range });
-  if (softMp4) return exportSoftMp4({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled });
+  // intro + content + outro, with short crossfades between them
+  const fpsUsed = format === 'gif' ? gifFps : fps;
+  const introN = cards && cards.intro ? Math.round(CARD_SECONDS.intro * fpsUsed) : 0;
+  const outroN = cards && cards.outro ? Math.round(CARD_SECONDS.outro * fpsUsed) : 0;
+  const fade = Math.max(1, Math.round(0.4 * fpsUsed));
+  const mainN = plan.frames;
+  const drawFrame = async (i, f) => {
+    if (i < introN) {
+      const left = introN - i;
+      const alpha = left <= fade ? left / fade : 1;
+      if (alpha < 1) await drawAt(0, f);
+      drawIntro(ctx, W, H, theme, cards.intro, i / introN, alpha);
+    } else if (i < introN + mainN) {
+      await drawAt(i - introN, f);
+    } else {
+      const j = i - introN - mainN;
+      const alpha = Math.min(1, (j + 1) / fade);
+      if (alpha < 1) await drawAt(mainN - 1, f);
+      drawOutro(ctx, W, H, theme, cards.handle, j / outroN, alpha);
+    }
+  };
+  plan.frames = introN + mainN + outroN;
+  const content = { drawAt, mainN, introN, outroN };
+
+  if (format === 'gif') return exportGif({ ctx, W, H, plan, drawAt: drawFrame, content, fps: gifFps, onProgress, cancelled, model, range, theme, cards });
+  if (softMp4) return exportSoftMp4({ ctx, W, H, plan, drawAt: drawFrame, fps, onProgress, cancelled });
   if (typeof VideoEncoder !== 'undefined') {
-    const r = await exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProgress, cancelled });
+    const r = await exportWebCodecs({ canvas, W, H, plan, drawAt: drawFrame, fps, format, onProgress, cancelled });
     if (r) return r;
   }
-  if (format === 'webm') return exportRealtime({ canvas, plan, drawAt, fps, onProgress, cancelled });
+  if (format === 'webm') return exportRealtime({ canvas, plan, drawAt: drawFrame, fps, onProgress, cancelled });
   throw new Error('This video format is not supported here. Try WebM or GIF.');
 }
 
@@ -200,11 +229,16 @@ async function exportRealtime({ canvas, plan, drawAt, fps, onProgress, cancelled
   return { bytes: new Uint8Array(buf), ext: 'webm', mime: 'video/webm' };
 }
 
-async function exportGif({ ctx, W, H, plan, drawAt, fps, onProgress, cancelled, model, range }) {
-  // one palette for the whole GIF, taken from the finished code (it has every colour in use)
+async function exportGif({ ctx, W, H, plan, drawAt, content, fps, onProgress, cancelled, model, range, theme, cards }) {
+  // one palette for the whole GIF, from the finished code plus the cards (every colour in use)
   model.seek(range[1]);
-  await drawAt(plan.frames - 1, fps);
-  const palette = quantize(ctx.getImageData(0, 0, W, H).data, 256, { format: 'rgb444' });
+  await content.drawAt(content.mainN - 1, fps);
+  const parts = [ctx.getImageData(0, 0, W, H).data];
+  if (content.outroN) { drawOutro(ctx, W, H, theme, cards.handle, 1, 1); parts.push(ctx.getImageData(0, 0, W, H).data); }
+  if (content.introN) { drawIntro(ctx, W, H, theme, cards.intro, 1, 1); parts.push(ctx.getImageData(0, 0, W, H).data); }
+  const all = new Uint8ClampedArray(parts.reduce((n, d) => n + d.length, 0));
+  let off = 0; for (const d of parts) { all.set(d, off); off += d.length; }
+  const palette = quantize(all, 256, { format: 'rgb444' });
   model.seek(range[0] - 1);
   model.seek(range[0]);
   const gif = GIFEncoder();

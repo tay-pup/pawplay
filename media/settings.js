@@ -1,6 +1,7 @@
 import { TapeModel } from './tape.js';
 import { Renderer, THEMES, matchTheme } from './render.js';
 import { PRESETS, matchPreset, bindChoice, setChoice, fmtSetting, SPEEDS } from './ui.js';
+import { drawIntro, drawOutro, introInfo } from './cards.js';
 
 const vscode = acquireVsCodeApi();
 const $ = (id) => document.getElementById(id);
@@ -39,7 +40,7 @@ for (const id of themeIds) {
   b.append(c, label);
   $('themes').appendChild(b);
 }
-bindChoice($('themes'), (v) => { set('view.theme', v); drawPreview(); });
+bindChoice($('themes'), (v) => { set('view.theme', v); drawPreview(); drawCards(); });
 
 function drawThumbs() {
   $('themes').querySelectorAll('.tile').forEach((t) => {
@@ -70,6 +71,15 @@ bindChoice($('videoType'), (v) => set('export.videoType', v));
 bindChoice($('scope'), (v) => set('record.scope', v));
 bindChoice($('playIn'), (v) => set('playIn', v));
 bindChoice($('liveMode2'), (v) => set('live.mode', v));
+bindChoice($('zoom'), (v) => set('view.zoom', v));
+$('introTitle').oninput = (e) => { set('cards.introTitle', e.target.value); drawCards(); };
+$('handle').oninput = (e) => { set('cards.handle', e.target.value); drawCards(); };
+function drawCards() {
+  const th = themeOf(settings['view.theme'] || 'match');
+  for (const [id, fn] of [['introPreview', (c) => drawIntro(c.getContext('2d'), c.width, c.height, th, introInfo({ name: 'Guessing game', files: [{ name: 'Program.cs', languageId: 'csharp' }] }, settings), 1, 1)], ['outroPreview', (c) => drawOutro(c.getContext('2d'), c.width, c.height, th, (settings['cards.handle'] || '').trim(), 1, 1)]]) {
+    const c = $(id); c.width = 640; c.height = 360; fn(c);
+  }
+}
 bindChoice($('shell2'), (v) => set('live.shell', v));
 SPEEDS.forEach((s) => { const o = document.createElement('option'); o.value = s; o.textContent = s === 1 ? '1x (real time)' : `${s}x`; $('speed').appendChild(o); });
 $('speed').onchange = (e) => set('export.speed', +e.target.value);
@@ -117,6 +127,10 @@ function render() {
   setChoice($('scope'), s['record.scope'] || 'all');
   setChoice($('playIn'), s.playIn || 'player');
   setChoice($('liveMode2'), s['live.mode'] || 'auto');
+  setChoice($('zoom'), s['view.zoom'] || 'off');
+  if (document.activeElement !== $('introTitle')) $('introTitle').value = s['cards.introTitle'] || '';
+  if (document.activeElement !== $('handle')) $('handle').value = s['cards.handle'] || '';
+  drawCards();
   setChoice($('shell2'), s['live.shell'] || 'bash');
   $('speed').value = String(s['export.speed'] || 1);
   for (const el of document.querySelectorAll('[data-key]')) {

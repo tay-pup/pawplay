@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -507,6 +507,46 @@
           "minimum": 14,
           "maximum": 40,
           "description": "Terminal text size in the live view (measured at 1080p)."
+        },
+        "pawplay.view.zoom": {
+          "type": "string",
+          "enum": [
+            "off",
+            "gentle",
+            "strong"
+          ],
+          "enumDescriptions": [
+            "The whole editor all the time",
+            "Leans in on the line being typed",
+            "Close-up while typing"
+          ],
+          "default": "off",
+          "description": "Zoom & focus: the camera eases in on the line being typed and back out when typing pauses."
+        },
+        "pawplay.live.runJs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the page's JavaScript in the live browser view. The page runs sealed off from your files and the internet."
+        },
+        "pawplay.cards.intro": {
+          "type": "boolean",
+          "default": true,
+          "description": "Add an intro card (title, languages, files) to exported videos."
+        },
+        "pawplay.cards.introTitle": {
+          "type": "string",
+          "default": "",
+          "description": "Title on the intro card. Empty = the recording's name."
+        },
+        "pawplay.cards.outro": {
+          "type": "boolean",
+          "default": true,
+          "description": "Add a \"made with Pawplay\" end card to exported videos."
+        },
+        "pawplay.cards.handle": {
+          "type": "string",
+          "default": "",
+          "description": "Your handle shown on the end card, e.g. @taypup."
         }
       }
     },

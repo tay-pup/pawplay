@@ -77,7 +77,7 @@ export class Renderer {
     this.lastActive = -1;
   }
 
-  resetCamera() { this.cams.clear(); this.lastActive = -1; }
+  resetCamera() { this.cams.clear(); this.lastActive = -1; this.zoom = null; this.lastFocus = null; }
 
   lineStates(model, f, lines, lang) {
     const c = this.cache.get(f);
@@ -105,7 +105,108 @@ export class Renderer {
   }
 
   // dt: seconds since last frame (for smooth scrolling); clock: ms for cursor blinking
+  // Zoom & focus: while code is being typed, the camera eases in toward the cursor,
+  // and eases back out when typing pauses, the file changes or the terminal runs.
   draw(ctx, W, H, model, theme, opts, dt, clock) {
+    const tallFrame = H > W;
+    const zoomMax = ({ gentle: 1.28, strong: 1.55 }[opts.zoom] || 0) * (tallFrame ? 0.9 : 1);
+    if (!zoomMax || !this.lastLayout) { this.zoom = null; return this.drawScene(ctx, W, H, model, theme, opts, dt, clock); }
+    const L = this.lastLayout;
+    // the zoom happens inside the content area, so the title and badge bands stay put
+    const top = Math.max(0, (L.frame === 'window' ? L.y0 : L.y0) - 12 * L.s);
+    const contentBottom = (L.liveRect && L.tall ? L.liveRect.y + L.liveRect.h : L.y0 + L.wh) + 12 * L.s;
+    // with a live view showing, only the code window zooms; the browser or terminal stays as it is
+    const inWindow = !!L.liveRect;
+    const R = inWindow
+      ? { x: L.x0, y: L.codeTop, w: L.ww, h: L.y0 + L.wh - L.codeTop }
+      : { x: 0, y: opts.caption || L.frame === 'window' ? top : 0, w: W, h: Math.min(H, contentBottom) - (opts.caption || L.frame === 'window' ? top : 0) };
+    const z = this.zoom || (this.zoom = { z: 1, x: R.x + R.w / 2, y: R.y + R.h / 2 });
+    const f = model.active;
+    const typing = model.now - model.lastEdit[f] < 1100 && !(opts.live && opts.live.kind === 'terminal' && model.now > model.duration);
+    const ease = (rate) => (dt > 0 ? 1 - Math.exp(-dt * rate) : 0);
+    z.z += ((typing && this.lastFocus ? zoomMax : 1) - z.z) * ease(2.4);
+    const hw = R.w / (2 * z.z), hh = R.h / (2 * z.z);
+    if (this.lastFocus) {
+      // horizontally: show line starts, slide right only when the cursor needs it
+      const F = this.lastFocus, pad = 30 * L.s;
+      let left = F.codeLeft - pad;
+      if (F.cursorX + pad * 2 > left + hw * 2) left = F.cursorX + pad * 2 - hw * 2;
+      // never pan past the code window's right edge
+      const right = L.x0 + L.ww + pad;
+      if (left + hw * 2 > right) left = right - hw * 2;
+      if (left < F.codeLeft - pad) left = (hw * 2 > right - (F.codeLeft - pad)) ? (F.codeLeft - pad + right) / 2 - hw : F.codeLeft - pad;
+      const tx = left + hw;
+      z.x += (tx - z.x) * ease(3.2);
+      const ty = Math.min(L.y0 + L.wh, Math.max(L.y0, F.y));
+      z.y += (ty - z.y) * ease(3.2);
+    }
+    if (z.z < 1.002) return this.drawScene(ctx, W, H, model, theme, opts, dt, clock);
+    const cx = Math.min(R.x + R.w - hw, Math.max(R.x + hw, z.x));
+    const cy = Math.min(R.y + R.h - hh, Math.max(R.y + hh, z.y));
+    if (inWindow) {
+      this.drawScene(ctx, W, H, model, theme, opts, dt, clock);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+      ctx.fillStyle = theme.bg; ctx.fillRect(R.x, R.y, R.w, R.h);
+      ctx.translate(R.x + R.w / 2, R.y + R.h / 2);
+      ctx.scale(z.z, z.z);
+      ctx.translate(-cx, -cy);
+      this.drawScene(ctx, W, H, model, theme, Object.assign({}, opts, { noOverlay: true }), 0, clock);
+      ctx.restore();
+      return;
+    }
+    // backdrop for the bands outside the zoomed area
+    if (L.frame === 'window') { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, theme.outer[0]); g.addColorStop(1, theme.outer[1]); ctx.fillStyle = g; }
+    else ctx.fillStyle = theme.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+    ctx.translate(R.x + R.w / 2, R.y + R.h / 2);
+    ctx.scale(z.z, z.z);
+    ctx.translate(-cx, -cy);
+    this.drawScene(ctx, W, H, model, theme, Object.assign({}, opts, { noOverlay: true }), dt, clock);
+    ctx.restore();
+    this.paintCaption(ctx, W, H, theme, opts, this.lastLayout);
+    this.paintWatermark(ctx, W, H, theme, this.lastLayout);
+  }
+
+  paintCaption(ctx, W, H, theme, opts, L) {
+    if (!opts.caption) return;
+    const { y0, tall, s } = L;
+    const size = Math.round((tall ? 58 : 44) * s);
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${size}px ${UI_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = theme.dark ? '#ffffff' : '#111111';
+    const lines = wrapText(ctx, opts.caption, W * 0.86).slice(0, 2);
+    const lh = size * 1.18;
+    const top = y0 / 2 - (lines.length - 1) * lh / 2;
+    lines.forEach((ln, i) => ctx.fillText(ln, W / 2, top + i * lh));
+    ctx.restore();
+  }
+
+  paintWatermark(ctx, W, H, theme, L) {
+    const { x0, y0, wh, liveRect, tall, s, frame } = L;
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    if (tall) {
+      ctx.font = `600 ${Math.round(30 * s)}px ${UI_STACK}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.55)';
+      const winBottom = liveRect ? liveRect.y + liveRect.h : y0 + wh;
+      const bottom = frame === 'window' ? (H - winBottom) / 2 + winBottom : H - 75 * s;
+      ctx.fillText('made with Pawplay ▶', W / 2, bottom);
+    } else {
+      ctx.font = `600 ${Math.round(19 * s)}px ${UI_STACK}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.5)';
+      ctx.fillText('made with Pawplay ▶', W - (frame === 'window' ? x0 + 6 * s : 22 * s), H - (frame === 'window' ? y0 / 2 : 20 * s));
+    }
+    ctx.restore();
+  }
+
+  drawScene(ctx, W, H, model, theme, opts, dt, clock) {
     const s = Math.min(W, H) / 1080;
     const tall = H > W;
     const frame = opts.frame || 'window';
@@ -130,19 +231,7 @@ export class Renderer {
       wh = ch;
       return r;
     }
-    function drawCaption() {
-      if (!opts.caption) return;
-      const band = y0;
-      const size = Math.round((tall ? 58 : 44) * s);
-      ctx.font = `800 ${size}px ${UI_STACK}`;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = theme.dark ? '#ffffff' : '#111111';
-      const lines = wrapText(ctx, opts.caption, W * 0.86).slice(0, 2);
-      const lh = size * 1.18;
-      const top = band / 2 - (lines.length - 1) * lh / 2;
-      lines.forEach((ln, i) => ctx.fillText(ln, W / 2, top + i * lh));
-      ctx.textAlign = 'left';
-    }
+    const drawCaption = () => { if (!opts.noOverlay) this.paintCaption(ctx, W, H, theme, opts, { y0, tall, s }); };
 
     if (frame === 'window') {
       const g = ctx.createLinearGradient(0, 0, W, H);
@@ -304,6 +393,12 @@ export class Renderer {
       ctx.restore();
     }
 
+    // where the cursor is on screen (the zoom camera follows it)
+    {
+      const cyScreen = cy0 + (curLine - first) * lineH - yOff + lineH / 2;
+      const cxScreen = codeX + curCol * charW - xShift;
+      this.lastFocus = { cursorX: cxScreen, codeLeft: x0, y: Math.max(cy0, Math.min(cy0 + ch, cyScreen)) };
+    }
     // cursor
     const sinceEdit = model.now - model.lastEdit[f];
     const blinkOn = opts.blink === false || sinceEdit < 600 || Math.floor(clock / 530) % 2 === 0;
@@ -321,23 +416,8 @@ export class Renderer {
       opts.live.draw(ctx, liveRect, { s, theme, frame, clock });
     }
 
-    // watermark
-    {
-      if (tall) {
-        ctx.font = `600 ${Math.round(30 * s)}px ${UI_STACK}`;
-        ctx.textAlign = 'center';
-        ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.55)';
-        const winBottom = liveRect ? liveRect.y + liveRect.h : y0 + wh;
-        const bottom = frame === 'window' ? (H - winBottom) / 2 + winBottom : H - 75 * s;
-        ctx.fillText('made with Pawplay ▶', W / 2, bottom);
-      } else {
-        ctx.font = `600 ${Math.round(19 * s)}px ${UI_STACK}`;
-        ctx.textAlign = 'right';
-        ctx.fillStyle = theme.dark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.5)';
-        ctx.fillText('made with Pawplay ▶', W - (frame === 'window' ? x0 + 6 * s : 22 * s), H - (frame === 'window' ? y0 / 2 : 20 * s));
-      }
-      ctx.textAlign = 'left';
-    }
+    this.lastLayout = { x0, y0, ww, wh, liveRect, tall, s, frame, codeTop: y0 + barH };
+    if (!opts.noOverlay) this.paintWatermark(ctx, W, H, theme, this.lastLayout);
     ctx.restore();
   }
 }

@@ -39,6 +39,13 @@ for (const [file, out] of [['/home/claude/videos/live-game.json', 'player-game-t
   if (out.includes('game')) delete t.terminal;
   fs.writeFileSync(path.join(__dirname, '../../' + out), inject(playerHtml(webview, ext), { type: 'load', tape: t, name: out.includes('game') ? 'Guessing game' : 'Portfolio hero', settings, folder: '~/Videos/Pawplay' }));
 }
+{
+  // keeps the real Content-Security-Policy, so inline-script and iframe rules are tested for real
+  const t = JSON.parse(fs.readFileSync('/home/claude/videos/live-js.json', 'utf8'));
+  const strictView = { cspSource: 'http://127.0.0.1:8765', asWebviewUri: (u) => u.toString() };
+  const html = playerHtml(strictView, ext).replace('<head>', '<head>' + vars + mock({ type: 'load', tape: t, name: 'Pawplay Stats page', settings: Object.assign({}, settings, { 'live.runJs': true }), folder: '~/Videos/Pawplay' }));
+  fs.writeFileSync(path.join(__dirname, '../../player-js-test.html'), html);
+}
 const side = inject(sidebarHtml(webview, ext), null);
 fs.writeFileSync(path.join(__dirname, '../../sidebar-test.html'), side);
 console.log('events', tape.events.length);
