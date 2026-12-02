@@ -56,3 +56,31 @@ dialog > * + * { margin-top: 14px; }
 #stage { position: relative; }
 #tryDone { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 30; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 #exIntroTitle, #exHandle { margin-top: 6px; }
+
+/* five tabs: icon over label */
+.tabs { display: grid; grid-template-columns: repeat(5, 1fr); }
+.tabs button { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 2px; }
+.tabs button .codicon { font-size: 16px; }
+.panel { width: 320px; }
+.panel .pblock input[type=text] + input[type=text], .panel .pblock .switch + input[type=text], .panel .pblock input[type=text] + .switch { margin-top: 6px; }
+.btnrow { display: flex; gap: 6px; margin-top: 10px; }
+.btnrow .btn { flex: 1; justify-content: center; }
+.cardstyles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cardstyles button { font: inherit; font-size: 10.5px; color: var(--pp-fg); background: none; border: 1.5px solid transparent; border-radius: 7px; padding: 4px 2px; cursor: pointer; }
+.cardstyles button i { display: block; height: 28px; border-radius: 5px; margin-bottom: 3px; border: 1px solid var(--pp-line); }
+.cardstyles button.on { border-color: var(--pp-accent); }
+.cardstyles button:hover { background: var(--pp-card-hover); }
+.colorpick { display: inline-flex; align-items: center; gap: 4px; }
+.colorpick input { width: 30px; height: 24px; padding: 0; border: 1px solid var(--pp-line); border-radius: 4px; background: none; }
+#cPattern button, #cAnim button { padding: 5px 2px; font-size: 11.5px; }
+.cliplist { display: grid; gap: 4px; }
+.cliplist .clip { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--pp-card); cursor: pointer; border: 1.5px solid transparent; font-size: 12px; }
+.cliplist .clip.on { border-color: var(--pp-accent); }
+.cliplist .clip i.dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.cliplist .clip .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cliplist .clip.muted .nm { text-decoration: line-through; opacity: .6; }
+.cliplist .empty { font-size: 12px; color: var(--pp-muted); }
+#soundLane { border-top: 1px solid var(--pp-line); padding: 6px 14px 12px; }
+.lanehead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+#lane { width: 100%; height: 124px; display: block; border-radius: 8px; background: var(--pp-card); outline: none; cursor: default; }
+#lane:focus-visible { box-shadow: 0 0 0 2px var(--pp-accent); }

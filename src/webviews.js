@@ -14,7 +14,7 @@ function shell(webview, extUri, { title, css, script, body, runsPages }) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${scriptSrc}; worker-src blob:; media-src blob:; frame-src 'self' data: blob:; child-src 'self' data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${scriptSrc}; worker-src blob:; media-src ${webview.cspSource} blob: data:; connect-src ${webview.cspSource} data: blob:; frame-src 'self' data: blob:; child-src 'self' data: blob:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${asset(webview, extUri, 'vendor', 'codicon.css')}">
 <link rel="stylesheet" href="${asset(webview, extUri, 'ui.css')}">
@@ -290,12 +290,90 @@ function playerHtml(webview, extUri) {
       <div class="timeline"><div id="trimband"></div><input id="scrub" type="range" min="0" max="1000" step="0.1" value="0" aria-label="Timeline"></div>
       <select id="speed" title="Playback speed"></select>
     </div>
+    <div id="soundLane" class="hidden">
+      <div class="lanehead">
+        <span class="label" style="margin:0">Sound track</span>
+        <span id="laneInfo" class="muted small grow"></span>
+        <label class="small muted" title="How fast the code plays in the exported video (same as in the Export window)">Video speed <select id="sndSpeed"></select></label>
+        <button id="sndPlay" class="btn ghost" title="Play the sound track from the playhead"><i class="codicon codicon-play"></i> Preview</button>
+        <button id="sndAdd" class="btn"><i class="codicon codicon-add"></i> Add audio</button>
+      </div>
+      <canvas id="lane" tabindex="0" aria-label="Sound timeline"></canvas>
+    </div>
   </div>
   <aside class="panel">
     <div class="tabs" id="tabs">
       <button data-tab="look" class="on"><i class="codicon codicon-paintcan"></i> Look</button>
       <button data-tab="live"><i class="codicon codicon-preview"></i> Live view</button>
-      <button data-tab="clip"><i class="codicon codicon-scissors"></i> Clip</button>
+      <button data-tab="clip"><i class="codicon codicon-screen-cut"></i> Clip</button>
+      <button data-tab="sound"><i class="codicon codicon-unmute"></i> Sound</button>
+      <button data-tab="cards"><i class="codicon codicon-layout"></i> Cards</button>
+    </div>
+    <div class="tabpage hidden" data-page="sound">
+      <div class="pblock">
+        <button id="sndAdd2" class="btn primary block"><i class="codicon codicon-add"></i> Add audio files</button>
+        <p class="muted small" style="margin:6px 0 0">Music or voice-over for your exported video. MP3, WAV, OGG and FLAC work everywhere. Clips sit on the timeline under the player.</p>
+      </div>
+      <div class="pblock"><div class="slider"><span class="label">Master volume</span><output id="sndMasterOut"></output><input id="sndMaster" type="range" min="0" max="200" step="1"></div></div>
+      <div class="pblock"><div class="label">Clips</div><div id="clipList" class="cliplist"></div></div>
+      <div class="pblock hidden" id="clipEdit">
+        <div class="label" id="clipName"></div>
+        <div class="row small" style="gap:6px;margin-bottom:8px"><span class="grow">Starts at</span><input id="clipStart" type="number" min="0" step="0.1" style="width:80px"> s</div>
+        <div class="slider"><span>Volume</span><output id="clipVolOut"></output><input id="clipVol" type="range" min="0" max="200" step="1"></div>
+        <div class="slider"><span>Fade in</span><output id="clipFiOut"></output><input id="clipFi" type="range" min="0" max="8" step="0.1"></div>
+        <div class="slider"><span>Fade out</span><output id="clipFoOut"></output><input id="clipFo" type="range" min="0" max="8" step="0.1"></div>
+        <div class="btnrow">
+          <button id="clipSplit" class="btn" title="Split at the playhead (S)"><i class="codicon codicon-split-horizontal"></i> Split</button>
+          <button id="clipMute" class="btn" title="Mute this clip"><i class="codicon codicon-mute"></i> Mute</button>
+          <button id="clipDup" class="btn" title="Duplicate"><i class="codicon codicon-copy"></i></button>
+          <button id="clipDel" class="btn" title="Remove (Delete)"><i class="codicon codicon-trash"></i></button>
+        </div>
+      </div>
+      <div class="pblock"><p class="muted small" style="margin:0"><b>Move</b> a clip by dragging it. <b>Cut</b> it by dragging its edges. <b>Split</b> puts a cut at the playhead (click the ruler to move it). The markers show where the cards, the code and the ending fall in the video.</p></div>
+    </div>
+    <div class="tabpage hidden" data-page="cards">
+      <div class="pblock">
+        <div class="seg" id="cardPreview"><button data-v="intro">Start card</button><button data-v="outro">End card</button></div>
+        <p class="muted small" style="margin:6px 0 0">The player shows your card while this tab is open.</p>
+      </div>
+      <div class="pblock" id="introOpts">
+        <label class="switch"><span><b>Start card</b></span><input id="cIntro" type="checkbox"></label>
+        <input id="cIntroTitle" type="text" placeholder="Title (defaults to the recording name)">
+        <input id="cIntroSub" type="text" placeholder="Subtitle (defaults to the file names)">
+        <label class="switch"><span>Language chips</span><input id="cChips" type="checkbox"></label>
+        <div class="slider"><span>Length</span><output id="cIntroSecOut"></output><input id="cIntroSec" type="range" min="1" max="8" step="0.1"></div>
+      </div>
+      <div class="pblock hidden" id="outroOpts">
+        <label class="switch"><span><b>End card</b></span><input id="cOutro" type="checkbox"></label>
+        <input id="cOutroTitle" type="text" placeholder="Headline (defaults to “made with Pawplay”)">
+        <input id="cOutroSub" type="text" placeholder="Line under it">
+        <input id="cCta" type="text" placeholder="Button, e.g. Follow for part 2">
+        <input id="cHandle" type="text" placeholder="Your handle, e.g. @taypup">
+        <label class="switch"><span>Pawplay logo</span><input id="cLogo" type="checkbox"></label>
+        <div class="slider"><span>Length</span><output id="cOutroSecOut"></output><input id="cOutroSec" type="range" min="1" max="8" step="0.1"></div>
+      </div>
+      <div class="pblock">
+        <div class="label">Style</div>
+        <div class="cardstyles" id="cStyle">
+          <button data-v="theme" title="Follows the video theme"><i style="background:linear-gradient(135deg,var(--pp-card),var(--pp-line))"></i>Theme</button>
+          <button data-v="midnight"><i style="background:linear-gradient(135deg,#0f1024,#2a1650)"></i>Midnight</button>
+          <button data-v="sunset"><i style="background:linear-gradient(135deg,#ff5f6d,#ffc371)"></i>Sunset</button>
+          <button data-v="neon"><i style="background:linear-gradient(135deg,#05010f,#120a2e);box-shadow:inset 0 0 0 2px #39ffb5"></i>Neon</button>
+          <button data-v="ocean"><i style="background:linear-gradient(135deg,#0b3d91,#1fb6c9)"></i>Ocean</button>
+          <button data-v="candy"><i style="background:linear-gradient(135deg,#ff9ad5,#a18cff)"></i>Candy</button>
+          <button data-v="paper"><i style="background:linear-gradient(135deg,#fbf7ef,#efe6d6)"></i>Paper</button>
+          <button data-v="custom"><i class="codicon codicon-symbol-color" style="display:grid;place-items:center"></i>Custom</button>
+        </div>
+        <div id="cCustom" class="row small hidden" style="gap:8px;margin-top:8px">
+          <label class="colorpick">From <input id="cColor1" type="color"></label>
+          <label class="colorpick">To <input id="cColor2" type="color"></label>
+          <label class="colorpick">Accent <input id="cAccent" type="color"></label>
+        </div>
+      </div>
+      <div class="pblock"><div class="label">Pattern</div>
+        <div class="seg" id="cPattern"><button data-v="paws">Paws</button><button data-v="dots">Dots</button><button data-v="grid">Grid</button><button data-v="glow">Glow</button><button data-v="none">None</button></div></div>
+      <div class="pblock"><div class="label">Animation</div>
+        <div class="seg" id="cAnim"><button data-v="rise">Rise</button><button data-v="pop">Pop</button><button data-v="typewriter">Type</button><button data-v="fade">Fade</button></div></div>
     </div>
     <div class="tabpage" data-page="look">
       <div class="pblock"><div class="label">Theme</div><div class="swatches" id="themes"></div></div>

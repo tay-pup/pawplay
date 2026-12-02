@@ -1,6 +1,7 @@
 // Pawplay exporter: renders a tape frame by frame into WebM / MP4 video or a GIF.
 import { Renderer } from './render.js';
 import { drawIntro, drawOutro } from './cards.js';
+import { prepareSound, remuxWithSound } from './audio.js';
 import { GIFEncoder, quantize, applyPalette } from './vendor/gifenc.js';
 
 // keyed by the short side; 'tall' swaps width and height for 9:16 video
@@ -52,14 +53,20 @@ function schedule(range, speed, fps, startHold, endHold, slowFrom) {
 }
 
 export const CARD_SECONDS = { intro: 2.4, outro: 2.8 };
+const introSec = (cards) => (cards && cards.intro ? (cards.introSeconds || CARD_SECONDS.intro) : 0);
+const outroSec = (cards) => (cards && cards.outro ? (cards.outroSeconds || CARD_SECONDS.outro) : 0);
 
+// cards: { intro, outro, introSeconds, outroSeconds } (truthy intro/outro = on)
 export function estimate(range, speed, fps, slowFrom, cards) {
   const plan = schedule(range, speed, fps, 600, 2000, slowFrom);
-  const extra = (cards && cards.intro ? CARD_SECONDS.intro : 0) + (cards && cards.outro ? CARD_SECONDS.outro : 0);
-  return { frames: plan.frames + Math.round(extra * fps), seconds: plan.seconds + extra };
+  const iN = Math.round(introSec(cards) * fps), oN = Math.round(outroSec(cards) * fps);
+  const frames = plan.frames + iN + oN;
+  // where things happen in the finished video (seconds), for lining up sound
+  const typedUntil = slowFrom == null ? null : iN / fps + (600 + Math.max(0, slowFrom - range[0]) / speed) / 1000;
+  return { frames, seconds: frames / fps, introEnd: iN / fps, outroStart: (iN + plan.frames) / fps, typedUntil };
 }
 
-export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live, cards }) {
+export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live, cards, sound }) {
   const slowFrom = live ? live.slowFrom() : null;
   const [W, H] = frameSize(height, aspect);
   const softMp4 = format === 'mp4' && (forceSoftware || !(await canEncode('mp4', W, H, fps)));
@@ -87,8 +94,8 @@ export async function exportTape({ model, theme, view, format, height, aspect, f
 
   // intro + content + outro, with short crossfades between them
   const fpsUsed = format === 'gif' ? gifFps : fps;
-  const introN = cards && cards.intro ? Math.round(CARD_SECONDS.intro * fpsUsed) : 0;
-  const outroN = cards && cards.outro ? Math.round(CARD_SECONDS.outro * fpsUsed) : 0;
+  const introN = Math.round(introSec(cards) * fpsUsed);
+  const outroN = Math.round(outroSec(cards) * fpsUsed);
   const fade = Math.max(1, Math.round(0.4 * fpsUsed));
   const mainN = plan.frames;
   const drawFrame = async (i, f) => {
@@ -103,23 +110,35 @@ export async function exportTape({ model, theme, view, format, height, aspect, f
       const j = i - introN - mainN;
       const alpha = Math.min(1, (j + 1) / fade);
       if (alpha < 1) await drawAt(mainN - 1, f);
-      drawOutro(ctx, W, H, theme, cards.handle, j / outroN, alpha);
+      drawOutro(ctx, W, H, theme, cards.outro, j / outroN, alpha);
     }
   };
   plan.frames = introN + mainN + outroN;
   const content = { drawAt, mainN, introN, outroN };
 
   if (format === 'gif') return exportGif({ ctx, W, H, plan, drawAt: drawFrame, content, fps: gifFps, onProgress, cancelled, model, range, theme, cards });
-  if (softMp4) return exportSoftMp4({ ctx, W, H, plan, drawAt: drawFrame, fps, onProgress, cancelled });
-  if (typeof VideoEncoder !== 'undefined') {
-    const r = await exportWebCodecs({ canvas, W, H, plan, drawAt: drawFrame, fps, format, onProgress, cancelled });
-    if (r) return r;
+  // the sound track: mixed and encoded up front, then laid in alongside the frames
+  let audio = null, note = '';
+  if (sound && sound.data) {
+    onProgress(0, 'Mixing the sound…');
+    audio = await prepareSound(sound.data, sound.urlFor, plan.frames / fps, format);
+    if (audio && audio.skipped) { note = audio.skipped; audio = null; }
   }
-  if (format === 'webm') return exportRealtime({ canvas, plan, drawAt: drawFrame, fps, onProgress, cancelled });
+  const withNote = (r) => (note ? Object.assign(r, { note }) : r);
+  if (softMp4) {
+    const r = await exportSoftMp4({ ctx, W, H, plan, drawAt: drawFrame, fps, onProgress, cancelled });
+    if (audio) { onProgress(1, 'Adding the sound…'); r.bytes = await remuxWithSound(r.bytes, audio, fps); }
+    return withNote(r);
+  }
+  if (typeof VideoEncoder !== 'undefined') {
+    const r = await exportWebCodecs({ canvas, W, H, plan, drawAt: drawFrame, fps, format, onProgress, cancelled, audio });
+    if (r) return withNote(r);
+  }
+  if (format === 'webm') return withNote(Object.assign(await exportRealtime({ canvas, plan, drawAt: drawFrame, fps, onProgress, cancelled }), audio ? { note: 'This VS Code records WebM in real time, so the sound track was left out. Try MP4.' } : {}));
   throw new Error('This video format is not supported here. Try WebM or GIF.');
 }
 
-async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProgress, cancelled }) {
+async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProgress, cancelled, audio }) {
   let chosen = null;
   for (const [codec, muxCodec] of VIDEO_CODECS[format]) {
     try {
@@ -130,11 +149,15 @@ async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProg
   if (!chosen) return null;
   const lib = format === 'mp4' ? await import('./vendor/mp4-muxer.js') : await import('./vendor/webm-muxer.js');
   const target = new lib.ArrayBufferTarget();
+  const audioCfg = audio ? { audio: { codec: audio.picked.mux, numberOfChannels: 2, sampleRate: 48000 } } : {};
   const muxer = format === 'mp4'
-    ? new lib.Muxer({ target, video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' })
-    : new lib.Muxer({ target, video: { codec: chosen.muxCodec, width: W, height: H, frameRate: fps } });
+    ? new lib.Muxer(Object.assign({ target, video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' }, audioCfg))
+    : new lib.Muxer(Object.assign({ target, video: { codec: chosen.muxCodec, width: W, height: H, frameRate: fps } }, audioCfg));
   let failure = null;
-  const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { failure = e; } });
+  // sound goes in step with the frames (WebM needs the two interleaved)
+  let ai = 0;
+  const audioUpTo = (us) => { if (!audio) return; while (ai < audio.chunks.length && audio.chunks[ai].chunk.timestamp <= us) { muxer.addAudioChunk(audio.chunks[ai].chunk, audio.chunks[ai].meta); ai++; } };
+  const encoder = new VideoEncoder({ output: (chunk, meta) => { audioUpTo(chunk.timestamp); muxer.addVideoChunk(chunk, meta); }, error: (e) => { failure = e; } });
   encoder.configure(chosen.cfg);
   const usPerFrame = 1e6 / fps;
   for (let k = 0; k < plan.frames; k++) {
@@ -150,6 +173,7 @@ async function exportWebCodecs({ canvas, W, H, plan, drawAt, fps, format, onProg
   await encoder.flush();
   encoder.close();
   if (failure) throw failure;
+  audioUpTo(Infinity);
   muxer.finalize();
   onProgress(1);
   return { bytes: new Uint8Array(target.buffer), ext: format, mime: format === 'mp4' ? 'video/mp4' : 'video/webm' };
@@ -234,7 +258,7 @@ async function exportGif({ ctx, W, H, plan, drawAt, content, fps, onProgress, ca
   model.seek(range[1]);
   await content.drawAt(content.mainN - 1, fps);
   const parts = [ctx.getImageData(0, 0, W, H).data];
-  if (content.outroN) { drawOutro(ctx, W, H, theme, cards.handle, 1, 1); parts.push(ctx.getImageData(0, 0, W, H).data); }
+  if (content.outroN) { drawOutro(ctx, W, H, theme, cards.outro, 1, 1); parts.push(ctx.getImageData(0, 0, W, H).data); }
   if (content.introN) { drawIntro(ctx, W, H, theme, cards.intro, 1, 1); parts.push(ctx.getImageData(0, 0, W, H).data); }
   const all = new Uint8ClampedArray(parts.reduce((n, d) => n + d.length, 0));
   let off = 0; for (const d of parts) { all.set(d, off); off += d.length; }

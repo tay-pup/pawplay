@@ -1,6 +1,7 @@
 'use strict';
 const vscode = require('vscode');
 const fs = require('fs');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const { Recorder } = require('./recorder');
@@ -19,7 +20,9 @@ const SETTING_KEYS = [
   'export.format', 'export.videoType', 'export.resolution', 'export.fps', 'export.speed', 'export.askWhere', 'export.folder',
   'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown',
   'live.mode', 'live.shell', 'live.size', 'live.fontSize', 'live.runJs',
-  'view.zoom', 'showcase.mode', 'showcase.seconds', 'cards.intro', 'cards.introTitle', 'cards.outro', 'cards.handle'
+  'view.zoom', 'showcase.mode', 'showcase.seconds', 'cards.intro', 'cards.introTitle', 'cards.outro', 'cards.handle',
+  'cards.introSubtitle', 'cards.introChips', 'cards.introSeconds', 'cards.outroTitle', 'cards.outroSubtitle', 'cards.outroCta', 'cards.outroLogo', 'cards.outroSeconds',
+  'cards.style', 'cards.color1', 'cards.color2', 'cards.accent', 'cards.pattern', 'cards.animation'
 ];
 
 let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;
@@ -77,14 +80,15 @@ function openSettings(section) {
           settingsPanel.webview.postMessage({ type: 'state', settings: settingsSnapshot(), folder: prettyPath(exportFolder()) });
           if (section) settingsPanel.webview.postMessage({ type: 'scrollTo', section });
           break;
-        case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
-        case 'settings': for (const [k, v] of Object.entries(m.values)) await cfg().update(k, v, vscode.ConfigurationTarget.Global); break;
+        case 'setting': await saveSetting(m.key, m.value); break;
+        case 'settings': for (const [k, v] of Object.entries(m.values)) saveSetting(k, v); await settingQueue; break;
         case 'pickFolder': await pickExportFolder(); break;
         case 'openExports': vscode.env.openExternal(vscode.Uri.file(exportFolder())); break;
         case 'reset': {
           const a = await vscode.window.showWarningMessage('Reset all Pawplay settings to their defaults?', { modal: true }, 'Reset');
           if (!a) break;
-          for (const k of SETTING_KEYS) await cfg().update(k, undefined, vscode.ConfigurationTarget.Global);
+          for (const k of SETTING_KEYS) saveSetting(k, undefined);
+          await settingQueue;
           settingsPanel.webview.postMessage({ type: 'state', settings: settingsSnapshot(), folder: prettyPath(exportFolder()) });
           break;
         }
@@ -332,7 +336,7 @@ function openPlayer(id, opts = {}) {
     return;
   }
   const panel = vscode.window.createWebviewPanel('pawplay.playerPanel', tape.name || 'Pawplay', vscode.ViewColumn.Active, {
-    enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')]
+    enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media'), ctx.globalStorageUri]
   });
   panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'assets', 'icon.png');
   panels.set(id, panel);
@@ -342,13 +346,54 @@ function openPlayer(id, opts = {}) {
     saveTrim: (trim) => library.update(id, (t) => { if (trim) t.trim = trim; else delete t.trim; }),
     saveTerminal: (terminal) => library.update(id, (t) => { t.terminal = terminal; }),
     saveShowcase: (script) => library.update(id, (t) => { t.showcase = script; }),
+    saveAudio: (audio) => library.update(id, (t) => { t.audio = audio; }),
     opts
+  });
+}
+
+// audio files for sound tracks live in Pawplay's own storage, named by their content
+// Settings writes go one at a time: VS Code loses writes when several land at once
+// (typing a title sends one per keystroke). A newer value for the same key replaces a queued one.
+let settingQueue = Promise.resolve();
+const queuedSettings = new Map();
+function saveSetting(key, value) {
+  const fresh = !queuedSettings.has(key);
+  queuedSettings.set(key, value);
+  if (!fresh) return settingQueue;
+  settingQueue = settingQueue.then(async () => {
+    const v = queuedSettings.get(key);
+    queuedSettings.delete(key);
+    await cfg().update(key, v, vscode.ConfigurationTarget.Global);
+  }).catch(() => { /* a bad value: VS Code shows its own error */ });
+  return settingQueue;
+}
+
+function audioDir() {
+  const dir = path.join(ctx.globalStorageUri.fsPath, 'audio');
+  fs.mkdirSync(dir, { recursive: true });
+  return vscode.Uri.file(dir);
+}
+
+async function pickAudio() {
+  const picked = await vscode.window.showOpenDialog({
+    canSelectMany: true, openLabel: 'Add to sound track', title: 'Pawplay: add audio',
+    filters: { 'Audio': ['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm', 'weba'] }
+  });
+  if (!picked) return [];
+  const dir = audioDir().fsPath;
+  return picked.map((uri) => {
+    const bytes = fs.readFileSync(uri.fsPath);
+    const ext = path.extname(uri.fsPath).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.mp3';
+    const file = crypto.createHash('sha1').update(bytes).digest('hex').slice(0, 16) + ext;
+    const out = path.join(dir, file);
+    if (!fs.existsSync(out)) fs.writeFileSync(out, bytes);
+    return { file, name: path.basename(uri.fsPath, path.extname(uri.fsPath)) };
   });
 }
 
 function wirePlayer(panel, loadTape, hooks) {
   const webview = panel.webview;
-  webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')] };
+  webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media'), ctx.globalStorageUri] };
   webview.html = playerHtml(webview, ctx.extensionUri);
   let first = true;
   webview.onDidReceiveMessage(async (m) => {
@@ -357,14 +402,16 @@ function wirePlayer(panel, loadTape, hooks) {
       switch (m.type) {
         case 'ready': {
           const tape = loadTape();
-          webview.postMessage({ type: 'load', tape, name: hooks.name(), settings: settingsSnapshot(), folder: prettyPath(exportFolder()), autoExport: first && hooks.opts.autoExport, autoplay: first && hooks.opts.autoplay });
+          webview.postMessage({ type: 'load', tape, name: hooks.name(), settings: settingsSnapshot(), folder: prettyPath(exportFolder()), soundBase: webview.asWebviewUri(audioDir()).toString(), autoExport: first && hooks.opts.autoExport, autoplay: first && hooks.opts.autoplay });
           first = false;
           break;
         }
-        case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
+        case 'setting': await saveSetting(m.key, m.value); break;
         case 'trim': if (hooks.saveTrim) hooks.saveTrim(m.trim); break;
         case 'terminal': if (hooks.saveTerminal) hooks.saveTerminal(m.terminal); break;
         case 'showcase': if (hooks.saveShowcase) hooks.saveShowcase(m.script); break;
+        case 'audio': if (hooks.saveAudio) hooks.saveAudio(m.audio); break;
+        case 'pickAudio': reply(await pickAudio()); break;
         case 'run': {
           const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Pawplay: running your code', cancellable: false }, (progress) =>
             runProject(m.files || [], m.inputs || [], (msg) => progress.report({ message: msg })));
@@ -439,8 +486,8 @@ class SidebarProvider {
       try {
         switch (m.type) {
           case 'ready': this.post(); break;
-          case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
-          case 'settings': for (const [k, v] of Object.entries(m.values)) await cfg().update(k, v, vscode.ConfigurationTarget.Global); break;
+          case 'setting': await saveSetting(m.key, m.value); break;
+          case 'settings': for (const [k, v] of Object.entries(m.values)) saveSetting(k, v); await settingQueue; break;
           case 'openSettings': openSettings(m.section); break;
           case 'openExports': vscode.env.openExternal(vscode.Uri.file(exportFolder())); break;
           case 'recStart': startRecording(); break;

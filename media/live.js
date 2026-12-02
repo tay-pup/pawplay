@@ -212,10 +212,27 @@ const SNAPSHOT_JS = `(function(){
         else b.setAttribute('value', a.value);
       }
       var ss = clone.querySelectorAll('script'); for (var q = 0; q < ss.length; q++) ss[q].remove();
-      // keep the page's scroll position
-      var body = clone.querySelector('body');
-      if (body && (scrollY || scrollX)) body.setAttribute('style', (body.getAttribute('style') || '') + ';margin-top:' + (-scrollY + (parseFloat(getComputedStyle(document.body).marginTop) || 0)) + 'px');
-      var msg = { pawplaySnapshot: true, id: ID, html: '<!DOCTYPE html>' + clone.outerHTML };
+      // scrolled pages: the picture shows the whole page through a window at the scroll position,
+      // so fixed things (navs, buttons) are pinned to where they really are on screen
+      var se = document.scrollingElement || document.documentElement, sy = se.scrollTop || 0;
+      if (sy > 0 || (se.scrollHeight || 0) > innerHeight + 1) {
+        var all = document.body ? document.body.querySelectorAll('*') : [], copy = clone.querySelector('body') ? clone.querySelector('body').querySelectorAll('*') : [];
+        for (var f = 0; f < all.length && f < 4000; f++) {
+          var pos = getComputedStyle(all[f]).position;
+          if (pos !== 'fixed' && pos !== 'sticky') continue;
+          var rr = all[f].getBoundingClientRect(), cc = copy[f];
+          if (!cc) continue;
+          if (pos === 'fixed') cc.setAttribute('style', (cc.getAttribute('style') || '') + ';position:absolute;top:' + (rr.top + sy) + 'px;left:' + rr.left + 'px;width:' + rr.width + 'px;height:' + rr.height + 'px;bottom:auto;right:auto;margin:0;transform:none');
+          else {
+            // stuck sticky elements: nudge them down by how far they've been carried
+            var nat = all[f].offsetTop, par = all[f].offsetParent, top = 0;
+            while (par) { top += par.offsetTop; par = par.offsetParent; }
+            var shift = (rr.top + sy) - (nat + top);
+            if (shift) cc.setAttribute('style', (cc.getAttribute('style') || '') + ';position:relative;top:' + shift + 'px');
+          }
+        }
+      }
+      var msg = { pawplaySnapshot: true, id: ID, html: '<!DOCTYPE html>' + clone.outerHTML, scrollY: sy, docH: Math.max(se.scrollHeight || 0, innerHeight) };
       if (extra) for (var x in extra) msg[x] = extra[x];
       parent.postMessage(msg, '*');
     } catch (e) {}
@@ -267,6 +284,23 @@ const SNAPSHOT_JS = `(function(){
       if (a.type === 'key') {
         var t = document.activeElement || document.body;
         ['keydown', 'keyup'].forEach(function(k){ t.dispatchEvent(new KeyboardEvent(k, { key: a.key, code: a.code || '', keyCode: a.keyCode || 0, which: a.keyCode || 0, bubbles: true, cancelable: true })); });
+        return;
+      }
+      if (a.type === 'scroll') {
+        var se = document.scrollingElement || document.documentElement;
+        if (a.begin || !window.__ppScroll) {
+          var from = se.scrollTop, to = from;
+          if (a.dy != null) to = from + a.dy;
+          else if (a.to === 'top') to = 0;
+          else if (a.to === 'bottom') to = se.scrollHeight;
+          else if (a.sel) { var el; try { el = document.querySelectorAll(a.sel)[a.n || 0]; } catch (e) {} if (el) to = el.getBoundingClientRect().top + from - 16; }
+          to = Math.max(0, Math.min(se.scrollHeight - innerHeight, to));
+          window.__ppScroll = { from: from, to: to };
+        }
+        var k = a.k, e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+        se.style.scrollBehavior = 'auto';
+        se.scrollTop = window.__ppScroll.from + (window.__ppScroll.to - window.__ppScroll.from) * e;
+        if (a.k >= 1) window.__ppScroll = null;
         return;
       }
       if (a.type === 'char') {
@@ -324,6 +358,22 @@ const VIRTUAL_CLOCK_JS = `(function(){
   window.clearTimeout = window.clearInterval = function(id){ timers = timers.filter(function(t){ return t.id !== id; }); };
   window.requestAnimationFrame = function(fn){ rafs.push({ id: ++seq, fn: fn }); return seq; };
   window.cancelAnimationFrame = function(id){ rafs = rafs.filter(function(r){ return r.id !== id; }); };
+  // smooth scrolling normally runs on the real clock; run it on this one instead
+  var noSmooth = document.createElement('style'); noSmooth.textContent = '*{scroll-behavior:auto!important}';
+  (document.head || document.documentElement).appendChild(noSmooth);
+  var scrolling = null;
+  function smoothTo(top){
+    var se = document.scrollingElement || document.documentElement;
+    scrolling = { from: se.scrollTop, to: Math.max(0, Math.min(se.scrollHeight - innerHeight, top)), start: now };
+    function step(){ if (!scrolling) return; var k = Math.min(1, (now - scrolling.start) / 600), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; se.scrollTop = scrolling.from + (scrolling.to - scrolling.from) * e; if (k < 1) window.requestAnimationFrame(step); else scrolling = null; }
+    window.requestAnimationFrame(step);
+  }
+  var oTo = window.scrollTo.bind(window), oBy = window.scrollBy.bind(window), oInto = Element.prototype.scrollIntoView;
+  window.scrollTo = function(a, b){ if (a && typeof a === 'object' && a.behavior === 'smooth') smoothTo(a.top != null ? a.top : scrollY); else oTo(a, b); };
+  window.scrollBy = function(a, b){ if (a && typeof a === 'object' && a.behavior === 'smooth') smoothTo(scrollY + (a.top || 0)); else oBy(a, b); };
+  Element.prototype.scrollIntoView = function(o){ if (o && typeof o === 'object' && o.behavior === 'smooth') { var r = this.getBoundingClientRect(); smoothTo(scrollY + r.top - (o.block === 'center' ? (innerHeight - r.height) / 2 : 0)); } else oInto.call(this, o); };
+  // links to #anchors scroll smoothly too
+  document.addEventListener('click', function(e){ var a = e.target && e.target.closest && e.target.closest('a[href^="#"]'); if (!a) return; var id = a.getAttribute('href').slice(1); var t = id ? document.getElementById(id) : null; if (t) { e.preventDefault(); smoothTo(scrollY + t.getBoundingClientRect().top); } else if (!id) { e.preventDefault(); smoothTo(0); } });
   window.__pawplayAdvance = function(ms){
     var end = now + Math.max(0, ms), guard = 0;
     while (guard++ < 20000) {
@@ -354,6 +404,7 @@ export class BrowserPreview {
       if (!d || d.pawplaySnapshot !== true || typeof d.html !== 'string' || d.id !== this.loadId) return;
       this.snapshot = d.html.slice(0, 4e6);
       this.snapshotId = d.id;
+      this.snapshotScroll = { y: d.scrollY || 0, h: d.docH || 0 };
       if (d.step != null) {
         this.lastStep = d;
         const sw = this.stepWaiters.get(d.step);
@@ -489,8 +540,12 @@ export class BrowserPreview {
         this.reloadTimer = setTimeout(() => { this.reloadTimer = null; }, 260);
       }
     }
-    if (this.snapshot && this.snapshotId === this.loadId) return BrowserPreview.toXhtml(this.snapshot);
-    if (this.snapshot) return BrowserPreview.toXhtml(this.snapshot); // previous run while the new one starts
+    if (this.snapshot) {
+      // (a previous run's picture is shown while a new one starts)
+      if (this.snapXhtmlSrc !== this.snapshot) { this.snapXhtmlSrc = this.snapshot; this.snapXhtml = BrowserPreview.toXhtml(this.snapshot); }
+      this.lastXhtmlFromSnapshot = this.snapXhtml;
+      return this.snapXhtml;
+    }
     return BrowserPreview.toXhtml(this.pageDoc(model, false));
   }
 
@@ -502,11 +557,14 @@ export class BrowserPreview {
     this.dpr = w / vw;
     return this.currentXhtml(model, vw, vh, opts).then((xhtml) => {
       if (xhtml == null) return null;
-      const key = `${w}x${h}|${vw}|${xhtml}`;
+      const scr = (this.snapshotScroll && xhtml === this.lastXhtmlFromSnapshot) ? this.snapshotScroll : { y: 0, h: 0 };
+      const key = `${w}x${h}|${vw}|${Math.round(scr.y)}|${Math.round(scr.h)}|${xhtml}`;
       if (key === this.key && this.img) return this.img;
       if (this.pending && this.pending.key === key) return this.pending.p;
       const page = fitToViewport(xhtml, vw, vh, w / vw);
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 0 ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${vh}">${page}</foreignObject></svg>`;
+      const sc = (this.snapshotScroll && xhtml === this.lastXhtmlFromSnapshot) ? this.snapshotScroll : { y: 0, h: 0 };
+      const sy = Math.max(0, Math.round(sc.y)), docH = Math.max(vh, Math.round(sc.h), sy + vh);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 ${sy} ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${docH}">${page}</foreignObject></svg>`;
       const img = new Image();
       const p = new Promise((resolve) => {
         img.onload = () => { if (!this.pending || this.pending.key === key) { this.img = img; this.key = key; } resolve(img); };
@@ -619,6 +677,7 @@ function drawBrowser(ctx, r, env, preview) {
 //   key ArrowUp x3           press a key        type #name Hello!    type into a field
 //   drag 20% 50% to 80% 50%  drag the mouse     move 50% 50%         move the pointer
 //   wait 1.5                 pause (seconds)    # comment
+//   add "fast" to a click for quick taps (keypads): click #k-7 fast
 const KEY_CODES = { Enter: 13, ' ': 32, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Escape: 27, Tab: 9, Backspace: 8 };
 const KEY_LABELS = { ArrowLeft: '←', ArrowUp: '↑', ArrowRight: '→', ArrowDown: '↓', ' ': 'Space', Enter: 'Enter ⏎' };
 function parseTarget(words) {
@@ -639,16 +698,20 @@ export function parseShowcase(text) {
     const [cmd, ...rest] = line.split(/\s+/);
     const c = cmd.toLowerCase();
     let times = 1, every = null;
+    // "fast": short pointer hops, for tapping through keypads and menus
+    let travel = 650, settle = 350;
+    if (rest.length && /^fast$/i.test(rest[rest.length - 1])) { rest.pop(); travel = 260; settle = 110; }
     const xm = rest.length && /^x(\d+)$/i.exec(rest[rest.length - 1]);
     if (xm) { times = Math.min(200, +xm[1]); rest.pop(); }
     if (c === 'wait' || c === 'pause') { t += Math.max(0, Math.min(60, parseFloat(rest[0]) || 1)) * 1000; continue; }
     if (c === 'click' || c === 'tap') {
       const [tg] = parseTarget(rest);
       if (!tg) { errors++; continue; }
-      t += 650; // the pointer travels there first
+      t += travel; // the pointer travels there first
       every = times > 1 ? Math.max(90, Math.min(260, 2200 / times)) : 0;
+      if (travel < 650 && times > 1) every = Math.min(every, 140);
       for (let i = 0; i < times; i++) { actions.push(Object.assign({ type: 'click', t }, tg)); t += i < times - 1 ? every : 0; }
-      t += 350;
+      t += settle;
       continue;
     }
     if (c === 'move' || c === 'hover') { const [tg] = parseTarget(rest); if (!tg) { errors++; continue; } t += 700; actions.push(Object.assign({ type: 'move', t }, tg)); t += 250; continue; }
@@ -685,6 +748,22 @@ export function parseShowcase(text) {
       t += 650; actions.push(Object.assign({ type: 'click', t }, tg)); t += 300;
       for (const ch of textToType) { actions.push({ type: 'char', t, ch }); t += ch === ' ' ? 110 : 70 + ((ch.charCodeAt(0) * 37) % 60); }
       t += 300;
+      continue;
+    }
+    if (c === 'scroll') {
+      // scroll down|up|top|bottom|<px>|<selector> [seconds]
+      const arg = (rest[0] || 'down').toLowerCase();
+      let tg;
+      if (/^-?\d+(\.\d+)?$/.test(arg)) tg = { dy: +arg };
+      else if (arg === 'down') tg = { dy: 600 };
+      else if (arg === 'up') tg = { dy: -600 };
+      else if (arg === 'top' || arg === 'bottom') tg = { to: arg };
+      else tg = { to: 'sel', sel: parseTarget([rest[0]])[0].sel, n: parseTarget([rest[0]])[0].n };
+      const dur = Math.max(0.2, Math.min(6, parseFloat(rest[1]) || 0.9));
+      const steps = Math.max(2, Math.round(dur * 30));
+      t += 200;
+      for (let i = 0; i <= steps; i++) actions.push(Object.assign({ type: 'scroll', t: t + Math.round(i * dur * 1000 / steps), k: i / steps, begin: i === 0 }, tg));
+      t += dur * 1000 + 250;
       continue;
     }
     if (c === 'enter' || c === 'submit') { t += 250; actions.push({ type: 'enter', t }); t += 300; continue; }
@@ -829,10 +908,11 @@ export class LiveController {
           for (const a of due) {
             if (a.type === 'click') sh.clicks.push({ t: a.t, a });
             if (a.type === 'key') sh.keys.push({ t: a.t, label: KEY_LABELS[a.key] || a.key });
+            if (a.type === 'scroll' && a.begin) sh.keys.push({ t: a.t, label: a.to === 'top' || (a.dy != null && a.dy < 0) ? 'Scroll ↑' : 'Scroll ↓' });
           }
           // ask where the next few targets are, so the pointer can head there
           const q = [];
-          if (plan) for (let i = sh.next; i < plan.actions.length && q.length < 3; i++) { const a = plan.actions[i]; if (a.sel || a.lerp) q.push(Object.assign({ key: i }, a.lerp ? a.lerp[a.lerp[2] < 0.5 ? 0 : 1] : a)); }
+          if (plan) for (let i = sh.next; i < plan.actions.length && q.length < 3; i++) { const a = plan.actions[i]; if (a.type === 'scroll') continue; if (a.sel || a.lerp) q.push(Object.assign({ key: i }, a.lerp ? a.lerp[a.lerp[2] < 0.5 ? 0 : 1] : a)); }
           const ms = sh.lastT === -Infinity ? 0 : Math.max(0, Math.min(250, actT - sh.lastT));
           const go = () => this.browser.step(virtual ? ms : 0, due.map((a) => (a.lerp ? lerpTarget(a, sh.rects) : a)), q, !sh.plan).then(finish);
           const stepP = sh.started.then(go);

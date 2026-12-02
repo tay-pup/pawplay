@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.0 — Sound tracks and your own cards
+
+- **Sound tab:** add songs or voice-overs to your video.
+  - Clips go on a timeline under the player, with markers for the cards, the code, the showcase and the end card.
+  - Drag to move, drag the edges to cut, split at the playhead, duplicate, mute and delete.
+  - Each clip has a volume and fades, and there's a master volume.
+  - Preview the mix. A video-speed control keeps the timeline matched to your export.
+  - The mix is built into MP4 (AAC where available, otherwise Opus) and WebM, including with the built-in MP4 encoder.
+- **Cards tab:** the start and end cards are fully yours.
+  - Titles, subtitles, language chips, a button and your handle.
+  - Logo on or off, and how long each card shows.
+  - Seven styles or custom colours, four patterns, four animations (rise, pop, typewriter, fade).
+  - The player plays your card live while you edit.
+- **Showcase scripts** can now `scroll` (down, up, top, bottom, a number of pixels, or to an element) and use `fast` clicks for keypads and menus.
+- Smooth scrolling (`scroll-behavior`, `scrollTo({behavior: 'smooth'})`, `#anchor` links) plays at true speed in exported videos.
+- Long pages are captured properly while scrolled, with fixed and sticky elements pinned where they really are.
+- Fixed: typing in the showcase or terminal script boxes no longer triggers player shortcuts (spaces were being swallowed).
+- Fixed: quick changes in the player or Settings could be undone by an older update arriving late; settings now save one at a time.
+- The player's tabs now show an icon over each name, to fit five.
+
 ## 1.5.0 — Whole folders and showcase endings
 
 - **Auto-type a whole folder:** pick a folder (sidebar folder button, or right-click a folder in the Explorer) and Pawplay types the entire project. A checklist lets you leave files out. Junk and private files (`node_modules`, `.git`, build output, lockfiles, binaries, `.env`, keys) are skipped automatically.

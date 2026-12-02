@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -595,6 +595,103 @@
           "minimum": 3,
           "maximum": 30,
           "description": "Length of the automatic showcase, in seconds."
+        },
+        "pawplay.cards.introSubtitle": {
+          "type": "string",
+          "default": "",
+          "description": "Line under the title on the start card. Empty = the file names."
+        },
+        "pawplay.cards.introChips": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the languages as chips on the start card."
+        },
+        "pawplay.cards.introSeconds": {
+          "type": "number",
+          "default": 2.4,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "How long the start card shows, in seconds."
+        },
+        "pawplay.cards.outroTitle": {
+          "type": "string",
+          "default": "",
+          "description": "Headline on the end card. Empty = \"made with Pawplay\"."
+        },
+        "pawplay.cards.outroSubtitle": {
+          "type": "string",
+          "default": "",
+          "description": "Line under the end card's headline."
+        },
+        "pawplay.cards.outroCta": {
+          "type": "string",
+          "default": "",
+          "description": "A button on the end card, e.g. \"Follow for part 2\"."
+        },
+        "pawplay.cards.outroLogo": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Pawplay logo on the end card."
+        },
+        "pawplay.cards.outroSeconds": {
+          "type": "number",
+          "default": 2.8,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "How long the end card shows, in seconds."
+        },
+        "pawplay.cards.style": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "midnight",
+            "sunset",
+            "neon",
+            "ocean",
+            "candy",
+            "paper",
+            "custom"
+          ],
+          "default": "theme",
+          "description": "Colours for the start and end cards."
+        },
+        "pawplay.cards.color1": {
+          "type": "string",
+          "default": "#1b1446",
+          "description": "Custom card style: first background colour."
+        },
+        "pawplay.cards.color2": {
+          "type": "string",
+          "default": "#5a2ca0",
+          "description": "Custom card style: second background colour."
+        },
+        "pawplay.cards.accent": {
+          "type": "string",
+          "default": "#21c7b4",
+          "description": "Custom card style: accent colour."
+        },
+        "pawplay.cards.pattern": {
+          "type": "string",
+          "enum": [
+            "paws",
+            "dots",
+            "grid",
+            "glow",
+            "none"
+          ],
+          "default": "paws",
+          "description": "Background pattern on the cards."
+        },
+        "pawplay.cards.animation": {
+          "type": "string",
+          "enum": [
+            "rise",
+            "pop",
+            "typewriter",
+            "fade"
+          ],
+          "default": "rise",
+          "description": "How the cards' text comes in."
         }
       }
     },

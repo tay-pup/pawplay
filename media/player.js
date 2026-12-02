@@ -3,7 +3,8 @@ import { Renderer, THEMES, matchTheme } from './render.js';
 import { exportTape, supportedFormats, estimate, frameSize } from './export.js';
 import { bindChoice, setChoice, SPEEDS } from './ui.js';
 import { LiveController, defaultScript, parseShowcase } from './live.js';
-import { introInfo } from './cards.js';
+import { buildCards, drawIntro, drawOutro } from './cards.js';
+import { SoundEditor } from './soundui.js';
 
 const vscode = acquireVsCodeApi();
 const $ = (id) => document.getElementById(id);
@@ -13,6 +14,7 @@ const ctx = canvas.getContext('2d', { alpha: false });
 const renderer = new Renderer();
 
 let model = null, tape = null, settings = {}, formats = null, folder = '', live = null, recName = '', interacting = false;
+let activeTab = 'look', cardKind = 'intro', soundBase = '', soundEd = null;
 let t = 0, playing = false, speed = 1, lastFrame = 0, trim = null, exporting = false, cancelFlag = false, scrubbing = false;
 let ex = { format: 'video', res: '1080', fps: 60, speed: 1, part: 'all' };
 
@@ -23,7 +25,14 @@ const liveSplit = () => 1 - (+settings['live.size'] || 45) / 100;
 const view = () => ({ explorer: settings['view.explorer'] || 'auto', project: (tape && tape.root) || '', zoom: interacting ? 'off' : (settings['view.zoom'] || 'off'), liveSplit: liveSplit(), frame: settings['view.frame'] || 'window', fontSize: +settings['view.fontSize'] || 30, lineNumbers: settings['view.lineNumbers'] !== false, tabs: true, caption: (settings['view.title'] || '').trim(), formatMarkdown: settings['view.formatMarkdown'] !== false });
 const total = () => model.duration + (live ? live.extra() : 0);
 const range = () => (trim ? [trim[0], trim[1]] : [0, total()]);
-const set = (key, value) => { settings[key] = value; send('setting', { key, value }); };
+// a value you just changed wins over a settings broadcast that was sent before your change landed
+const recentEdits = new Map();
+const set = (key, value) => { settings[key] = value; recentEdits.set(key, Date.now()); send('setting', { key, value }); };
+function mergeSettings(incoming) {
+  const now = Date.now();
+  for (const k of Object.keys(incoming)) if (!(recentEdits.get(k) > now - 3000)) settings[k] = incoming[k];
+  return settings;
+}
 
 function fit() {
   const stage = $('stage');
@@ -44,11 +53,89 @@ function frame(now) {
   const [a, b] = range();
   if (playing) { const sf = live ? live.slowFrom() : null; t += dt * 1000 * (sf != null && t >= sf ? Math.min(speed, 1) : speed); if (t >= b) { t = b; playing = false; paintPlay(); } }
   model.seek(t);
+  if (activeTab === 'cards') { drawCardPreview(now); return; }
   const v = view();
   if (live) v.live = live.frameOpts(t);
   renderer.draw(ctx, canvas.width, canvas.height, model, theme(), v, dt, now);
   $('time').textContent = `${fmtTime(t - a)} / ${fmtTime(b - a)}`;
   if (!scrubbing) $('scrub').value = String(total() ? t / total() * 1000 : 0);
+}
+
+// the Cards tab shows the card itself, playing on a loop
+function drawCardPreview(now) {
+  const cards = cardsFor();
+  const on = cardKind === 'intro' ? cards.intro : cards.outro;
+  const info = on || (cardKind === 'intro' ? buildCards(settings, cardTape(), theme(), { 'cards.intro': true }).intro : buildCards(settings, cardTape(), theme(), { 'cards.outro': true }).outro);
+  const sec = cardKind === 'intro' ? cards.introSeconds : cards.outroSeconds;
+  const cycle = sec + 1.2;
+  const p = Math.min(1, ((now / 1000) % cycle) / sec);
+  const W = canvas.width, H = canvas.height;
+  if (cardKind === 'intro') drawIntro(ctx, W, H, theme(), info, p, 1); else drawOutro(ctx, W, H, theme(), info, p, 1);
+  if (!on) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(Math.min(W, H) / 16)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(cardKind === 'intro' ? 'Start card is off' : 'End card is off', W / 2, H / 2);
+  }
+}
+const cardTape = () => Object.assign({}, tape, { name: recName });
+const cardsFor = (overrides) => buildCards(settings, cardTape(), theme(), overrides);
+
+// what the Sound tab lines clips up against: the finished video's length and its landmarks
+function videoInfo() {
+  if (!model) return null;
+  const sp = +(settings['export.speed'] || speed);
+  const est = estimate([0, total()], sp, 30, live ? live.slowFrom() : null, cardsFor());
+  const marks = [];
+  const c = cardsFor();
+  if (c.intro) marks.push({ t: 0, label: 'Start card' });
+  marks.push({ t: est.introEnd, label: 'Code' });
+  if (est.typedUntil != null) marks.push({ t: est.typedUntil, label: live && live.kind() === 'terminal' ? 'Terminal' : 'Showcase' });
+  if (c.outro) marks.push({ t: est.outroStart, label: 'End card' });
+  return { seconds: est.seconds, marks, speedLabel: `${sp}×` };
+}
+
+// for tests and tooling: where things fall in the finished video
+window.pawplayDebug = { videoInfo: () => videoInfo(), live: () => live, now: () => t };
+
+function paintCards() {
+  const g = (k, d) => (settings[k] === undefined ? d : settings[k]);
+  setChoice($('cardPreview'), cardKind);
+  $('introOpts').classList.toggle('hidden', cardKind !== 'intro');
+  $('outroOpts').classList.toggle('hidden', cardKind !== 'outro');
+  $('cIntro').checked = g('cards.intro', true) !== false;
+  $('cOutro').checked = g('cards.outro', true) !== false;
+  $('cChips').checked = g('cards.introChips', true) !== false;
+  $('cLogo').checked = g('cards.outroLogo', true) !== false;
+  for (const [id, k] of [['cIntroTitle', 'cards.introTitle'], ['cIntroSub', 'cards.introSubtitle'], ['cOutroTitle', 'cards.outroTitle'], ['cOutroSub', 'cards.outroSubtitle'], ['cCta', 'cards.outroCta'], ['cHandle', 'cards.handle']]) {
+    if (document.activeElement !== $(id)) $(id).value = g(k, '');
+  }
+  $('cIntroSec').value = g('cards.introSeconds', 2.4); $('cIntroSecOut').textContent = `${(+$('cIntroSec').value).toFixed(1)} s`;
+  $('cOutroSec').value = g('cards.outroSeconds', 2.8); $('cOutroSecOut').textContent = `${(+$('cOutroSec').value).toFixed(1)} s`;
+  const st = g('cards.style', 'theme');
+  document.querySelectorAll('#cStyle button').forEach((b) => b.classList.toggle('on', b.dataset.v === st));
+  $('cCustom').classList.toggle('hidden', st !== 'custom');
+  $('cColor1').value = g('cards.color1', '#1b1446'); $('cColor2').value = g('cards.color2', '#5a2ca0'); $('cAccent').value = g('cards.accent', '#21c7b4');
+  setChoice($('cPattern'), g('cards.pattern', 'paws'));
+  setChoice($('cAnim'), g('cards.animation', 'rise'));
+}
+
+function bindCards() {
+  bindChoice($('cardPreview'), (v) => { cardKind = v; paintCards(); });
+  const text = (id, k) => { $(id).oninput = (e) => set(k, e.target.value); };
+  text('cIntroTitle', 'cards.introTitle'); text('cIntroSub', 'cards.introSubtitle');
+  text('cOutroTitle', 'cards.outroTitle'); text('cOutroSub', 'cards.outroSubtitle'); text('cCta', 'cards.outroCta'); text('cHandle', 'cards.handle');
+  $('cIntro').onchange = (e) => { set('cards.intro', e.target.checked); if (soundEd) soundEd.draw(); };
+  $('cOutro').onchange = (e) => { set('cards.outro', e.target.checked); if (soundEd) soundEd.draw(); };
+  $('cChips').onchange = (e) => set('cards.introChips', e.target.checked);
+  $('cLogo').onchange = (e) => set('cards.outroLogo', e.target.checked);
+  $('cIntroSec').oninput = (e) => { set('cards.introSeconds', +e.target.value); $('cIntroSecOut').textContent = `${(+e.target.value).toFixed(1)} s`; };
+  $('cOutroSec').oninput = (e) => { set('cards.outroSeconds', +e.target.value); $('cOutroSecOut').textContent = `${(+e.target.value).toFixed(1)} s`; };
+  document.querySelectorAll('#cStyle button').forEach((b) => { b.onclick = () => { set('cards.style', b.dataset.v); paintCards(); }; });
+  $('cColor1').oninput = (e) => set('cards.color1', e.target.value);
+  $('cColor2').oninput = (e) => set('cards.color2', e.target.value);
+  $('cAccent').oninput = (e) => set('cards.accent', e.target.value);
+  bindChoice($('cPattern'), (v) => set('cards.pattern', v));
+  bindChoice($('cAnim'), (v) => set('cards.animation', v));
 }
 
 function paintPlay() {
@@ -144,7 +231,24 @@ function initControls() {
   document.querySelectorAll('#tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('#tabs [data-tab]').forEach((x) => x.classList.toggle('on', x === b));
     document.querySelectorAll('.tabpage').forEach((pg) => pg.classList.toggle('hidden', pg.dataset.page !== b.dataset.tab));
+    activeTab = b.dataset.tab;
+    $('soundLane').classList.toggle('hidden', activeTab !== 'sound');
+    if (activeTab === 'cards') { playing = false; paintPlay(); paintCards(); }
+    if (activeTab === 'sound' && soundEd) requestAnimationFrame(() => soundEd.draw());
+    fit();
   }));
+  bindCards();
+  // the sound track is laid out against the exported video, so it uses the export speed
+  for (const v of SPEEDS) { const o = document.createElement('option'); o.value = v; o.textContent = `${v}×`; $('sndSpeed').appendChild(o); }
+  $('sndSpeed').value = String(+(settings['export.speed'] || speed));
+  $('sndSpeed').onchange = (e) => { set('export.speed', +e.target.value); soundEd.draw(); };
+  soundEd = new SoundEditor({
+    video: videoInfo,
+    urlFor: (file) => `${soundBase}/${encodeURIComponent(file)}`,
+    ask,
+    save: (audio) => { tape.audio = audio; send('audio', { audio }); },
+    status: (text) => { $('laneInfo').textContent = text; }
+  });
   // live view
   bindChoice($('liveMode'), (v) => { set('live.mode', v); live.apply(settings); paintLive(); });
   bindChoice($('shell'), (v) => { set('live.shell', v); live.apply(settings); });
@@ -183,7 +287,8 @@ function initControls() {
   $('exportX').onclick = () => { if (exporting) cancelFlag = true; else $('exportDlg').close(); };
 
   window.addEventListener('keydown', (e) => {
-    if (['INPUT', 'SELECT'].includes(e.target.tagName) || $('exportDlg').open) return;
+    // typing in a box (scripts, titles, inputs) is just typing, not shortcuts
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || e.target.isContentEditable || $('exportDlg').open) return;
     if (e.key === 'Escape' && interacting) { stopTrying(); return; }
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.key === 'ArrowRight') t = Math.min(range()[1], t + 5000 * Math.max(1, speed / 5));
@@ -306,7 +411,7 @@ function paintExport() {
   if (!isVideo) { $('exEstimate').textContent = 'Saves the recording itself. Anyone with Pawplay can open and replay it.'; return; }
   const r = ex.part === 'clip' && trim ? trim : [0, total()];
   const fps = ex.format === 'gif' ? Math.min(ex.fps, 50) : ex.fps;
-  const est = estimate(r, ex.speed, fps, live ? live.slowFrom() : null, { intro: $('exIntro').checked, outro: $('exOutro').checked });
+  const est = estimate(r, ex.speed, fps, live ? live.slowFrom() : null, cardsFor({ 'cards.intro': $('exIntro').checked, 'cards.outro': $('exOutro').checked }));
   const [W, H] = frameSize(ex.res, tall() ? 'tall' : 'wide');
   let note = `${W}×${H}, ${fmtTime(est.seconds * 1000)} long.`;
   if (ex.format === 'video' && videoType() === 'mp4' && formats && !formats.mp4Fast) {
@@ -328,8 +433,9 @@ async function runExport() {
   $('exportGo').disabled = true; $('exportCancel').textContent = 'Cancel'; $('exDone').textContent = '';
   $('exProgress').classList.remove('hidden');
   const started = performance.now();
-  const progress = (p) => {
+  const progress = (p, label) => {
     $('exBar').style.width = (p * 100).toFixed(1) + '%';
+    if (label) { $('exLabel').textContent = label; return; }
     const el = (performance.now() - started) / 1000;
     const left = p > 0.03 ? el / p - el : 0;
     $('exLabel').textContent = `Making your ${fmt.toUpperCase()}… ${Math.round(p * 100)}%${left > 1 ? ` · about ${fmtTime(left * 1000)} left` : ''}`;
@@ -341,16 +447,13 @@ async function runExport() {
     exportLive.setScript($('script').value);
     exportLive.setShowcase($('showScript').value);
     const r = ex.part === 'clip' && trim ? trim : [0, exportModel.duration + exportLive.extra()];
-    const cards = {
-      intro: $('exIntro').checked ? introInfo(Object.assign({}, tape, { name: recName }), Object.assign({}, settings, { 'cards.introTitle': $('exIntroTitle').value })) : null,
-      outro: $('exOutro').checked,
-      handle: $('exHandle').value.trim()
-    };
-    const out = await exportTape({ cards, live: exportLive, model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
+    const cards = cardsFor({ 'cards.intro': $('exIntro').checked, 'cards.outro': $('exOutro').checked, 'cards.introTitle': $('exIntroTitle').value, 'cards.handle': $('exHandle').value.trim() });
+    const sound = fmt === 'gif' ? null : { data: soundEd.sound, urlFor: (file) => `${soundBase}/${encodeURIComponent(file)}` };
+    const out = await exportTape({ cards, sound, live: exportLive, model: exportModel, theme: theme(), view: view(), format: fmt, height: ex.res, aspect: tall() ? 'tall' : 'wide', fps: ex.fps, speed: ex.speed, range: r, onProgress: progress, cancelled: () => cancelFlag });
     $('exLabel').textContent = 'Saving…';
     await sendFile(path, out.bytes);
     $('exLabel').textContent = '';
-    $('exDone').textContent = `✓ Saved ${(out.bytes.length / 1048576).toFixed(1)} MB`;
+    $('exDone').textContent = `✓ Saved ${(out.bytes.length / 1048576).toFixed(1)} MB` + (out.note ? ` · ${out.note}` : '');
     send('exported', { path, size: out.bytes.length });
   } catch (e) {
     $('exLabel').textContent = e.message === 'cancelled' ? 'Cancelled.' : `Export failed: ${e.message}`;
@@ -382,7 +485,7 @@ window.addEventListener('message', (e) => {
   const m = e.data;
   if (m.type === 'reply' && waiting.has(m.id)) { waiting.get(m.id)(m.value); waiting.delete(m.id); return; }
   if (m.type === 'load') {
-    tape = m.tape; settings = m.settings || {}; folder = m.folder || '';
+    tape = m.tape; settings = m.settings || {}; folder = m.folder || ''; soundBase = m.soundBase || '';
     model = new TapeModel(tape, { maxIdle: settings.maxPauseMs ?? 1500 });
     live = new LiveController(tape, model, settings);
     $('script').value = (tape.terminal && tape.terminal.script) || '';
@@ -394,18 +497,23 @@ window.addEventListener('message', (e) => {
     $('title').textContent = m.name || 'Recording';
     $('meta').textContent = `${tape.files.length} file${tape.files.length === 1 ? '' : 's'} · ${fmtTime(model.duration)} · ${tape.kind === 'auto' ? 'auto-typed' : 'recorded'}`;
     initControls(); paintTrim(); paintLive(); fit();
+    soundEd.load(tape.audio);
+    $('sndSpeed').value = String(+(settings['export.speed'] || 1));
     playing = !!m.autoplay; paintPlay();
     if (m.autoExport) openExport();
   }
   if (m.type === 'settings') {
     const aspectChanged = m.settings['view.aspect'] !== settings['view.aspect'];
-    Object.assign(settings, m.settings);
+    mergeSettings(m.settings);
     if (!model) return;
     live.apply(settings); paintLive();
     setChoice($('themes'), settings['view.theme'] || 'match');
     setChoice($('aspect'), settings['view.aspect'] || 'wide');
     setChoice($('frame'), settings['view.frame'] || 'window');
     if (aspectChanged) { renderer.resetCamera(); fit(); }
+    if (activeTab === 'cards') paintCards();
+    if (document.activeElement !== $('sndSpeed')) $('sndSpeed').value = String(+(settings['export.speed'] || speed));
+    soundEd.draw();
   }
   if (m.type === 'folder') { folder = m.folder; if ($('exportDlg').open) paintExport(); }
   if (m.type === 'export') openExport();

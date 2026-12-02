@@ -28,7 +28,14 @@ const model = new TapeModel(sampleTape, {});
 model.seek(10);
 
 const themeOf = (id) => (id === 'match' || !THEMES[id] ? matchTheme(getComputedStyle(document.documentElement)) : THEMES[id]);
-const set = (key, value) => { settings[key] = value; send('setting', { key, value }); };
+// a value you just changed wins over a settings broadcast that was sent before your change landed
+const recentEdits = new Map();
+const set = (key, value) => { settings[key] = value; recentEdits.set(key, Date.now()); send('setting', { key, value }); };
+function mergeSettings(incoming) {
+  const now = Date.now();
+  for (const k of Object.keys(incoming)) if (!(recentEdits.get(k) > now - 3000)) settings[k] = incoming[k];
+  return settings;
+}
 
 // ---------- theme tiles with tiny live previews ----------
 const themeIds = ['match', ...Object.keys(THEMES)];
@@ -150,7 +157,7 @@ function render() {
 
 window.addEventListener('message', (e) => {
   const m = e.data;
-  if (m.type === 'state') { settings = m.settings; $('folder').textContent = m.folder; render(); }
+  if (m.type === 'state') { settings = mergeSettings(m.settings); $('folder').textContent = m.folder; render(); }
   if (m.type === 'folder') $('folder').textContent = m.folder;
   if (m.type === 'scrollTo') document.getElementById(m.section)?.scrollIntoView({ behavior: 'smooth' });
 });

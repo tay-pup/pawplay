@@ -20,7 +20,7 @@ window.acquireVsCodeApi=()=>({postMessage(m){window.__msgs.push(m);
 },setState(){},getState(){}});
 window.__init=${JSON.stringify(initMsg || null)};
 </script>`;
-const inject = (html, initMsg) => html.replace('<head>', '<head>' + vars + mock(initMsg)).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+const inject = (html, initMsg) => html.replace('<head>', '<head><meta charset="utf-8">' + vars + mock(initMsg)).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 
 const cs = fs.readFileSync(path.join(__dirname, '../fixtures/Program.cs'), 'utf8');
 const py = fs.readFileSync(path.join(__dirname, '../fixtures/app.py'), 'utf8');
@@ -43,7 +43,7 @@ for (const [file, out] of [['/home/claude/videos/live-game.json', 'player-game-t
   // keeps the real Content-Security-Policy, so inline-script and iframe rules are tested for real
   const t = JSON.parse(fs.readFileSync('/home/claude/videos/live-js.json', 'utf8'));
   const strictView = { cspSource: 'http://127.0.0.1:8765', asWebviewUri: (u) => u.toString() };
-  const html = playerHtml(strictView, ext).replace('<head>', '<head>' + vars + mock({ type: 'load', tape: t, name: 'Pawplay Stats page', settings: Object.assign({}, settings, { 'live.runJs': true }), folder: '~/Videos/Pawplay' }));
+  const html = playerHtml(strictView, ext).replace('<head>', '<head><meta charset="utf-8">' + vars + mock({ type: 'load', tape: t, name: 'Pawplay Stats page', settings: Object.assign({}, settings, { 'live.runJs': true }), folder: '~/Videos/Pawplay' }));
   fs.writeFileSync(path.join(__dirname, '../../player-js-test.html'), html);
 }
 const side = inject(sidebarHtml(webview, ext), null);
