@@ -17,6 +17,9 @@ export class TapeModel {
       this.times[k] = acc;
     }
     this.duration = this.events.length ? this.times[this.events.length - 1] : 0;
+    // when each file first shows up (the explorer flashes it in)
+    this.firstSeen = this.files.map(() => Infinity);
+    for (let k = 0; k < this.events.length; k++) { const fi = this.events[k].f || 0; if (this.firstSeen[fi] === Infinity) this.firstSeen[fi] = this.times[k]; }
     this.checkpointEvery = 250;
     this.checkpoints = [];
     this.reset();

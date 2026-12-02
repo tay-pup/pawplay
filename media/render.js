@@ -108,6 +108,7 @@ export class Renderer {
   // Zoom & focus: while code is being typed, the camera eases in toward the cursor,
   // and eases back out when typing pauses, the file changes or the terminal runs.
   draw(ctx, W, H, model, theme, opts, dt, clock) {
+    if (opts.live && opts.live.showcase) return this.drawShowcase(ctx, W, H, model, theme, opts, dt, clock);
     const tallFrame = H > W;
     const zoomMax = ({ gentle: 1.28, strong: 1.55 }[opts.zoom] || 0) * (tallFrame ? 0.9 : 1);
     if (!zoomMax || !this.lastLayout) { this.zoom = null; return this.drawScene(ctx, W, H, model, theme, opts, dt, clock); }
@@ -118,7 +119,7 @@ export class Renderer {
     // with a live view showing, only the code window zooms; the browser or terminal stays as it is
     const inWindow = !!L.liveRect;
     const R = inWindow
-      ? { x: L.x0, y: L.codeTop, w: L.ww, h: L.y0 + L.wh - L.codeTop }
+      ? { x: L.cx0, y: L.codeTop, w: L.cww, h: L.y0 + L.wh - L.codeTop }
       : { x: 0, y: opts.caption || L.frame === 'window' ? top : 0, w: W, h: Math.min(H, contentBottom) - (opts.caption || L.frame === 'window' ? top : 0) };
     const z = this.zoom || (this.zoom = { z: 1, x: R.x + R.w / 2, y: R.y + R.h / 2 });
     const f = model.active;
@@ -132,7 +133,7 @@ export class Renderer {
       let left = F.codeLeft - pad;
       if (F.cursorX + pad * 2 > left + hw * 2) left = F.cursorX + pad * 2 - hw * 2;
       // never pan past the code window's right edge
-      const right = L.x0 + L.ww + pad;
+      const right = L.cx0 + L.cww + pad;
       if (left + hw * 2 > right) left = right - hw * 2;
       if (left < F.codeLeft - pad) left = (hw * 2 > right - (F.codeLeft - pad)) ? (F.codeLeft - pad + right) / 2 - hw : F.codeLeft - pad;
       const tx = left + hw;
@@ -168,6 +169,96 @@ export class Renderer {
     ctx.restore();
     this.paintCaption(ctx, W, H, theme, opts, this.lastLayout);
     this.paintWatermark(ctx, W, H, theme, this.lastLayout);
+  }
+
+  // Showcase ending: the code fades away and the browser grows to fill the video
+  drawShowcase(ctx, W, H, model, theme, opts, dt, clock) {
+    const sc = opts.live.showcase;
+    const tall = H > W;
+    const s = Math.min(W / (tall ? 1080 : 1920), H / (tall ? 1920 : 1080));
+    const frame = opts.frame || 'window';
+    if (frame === 'window') { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, theme.outer[0]); g.addColorStop(1, theme.outer[1]); ctx.fillStyle = g; }
+    else ctx.fillStyle = theme.bg;
+    ctx.fillRect(0, 0, W, H);
+    const e = sc.p < 0.5 ? 4 * sc.p * sc.p * sc.p : 1 - Math.pow(-2 * sc.p + 2, 3) / 2;
+    // where the browser starts: its place next to the code
+    let from = null;
+    if (sc.p < 1) {
+      const stub = Object.assign({}, opts.live, { showcase: null, draw: (c, r) => { from = r; } });
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - e * 1.6);
+      this.drawScene(ctx, W, H, model, theme, Object.assign({}, opts, { live: stub, noOverlay: true }), sc.p > 0 ? 0 : dt, clock);
+      ctx.restore();
+      if (from) this.showFrom = from;
+    }
+    from = from || this.showFrom;
+    const m = frame === 'window' ? Math.round((tall ? 40 : 46) * s) : 0;
+    const wm = Math.round((frame === 'window' ? (tall ? 58 : 0) : (tall ? 120 : 44)) * s); // room for the badge
+    const F = { x: m, y: m, w: W - 2 * m, h: H - 2 * m - wm };
+    if (!from) from = { x: F.x + F.w * 0.25, y: F.y + F.h * 0.25, w: F.w * 0.5, h: F.h * 0.5 };
+    const R = { x: from.x + (F.x - from.x) * e, y: from.y + (F.y - from.y) * e, w: from.w + (F.w - from.w) * e, h: from.h + (F.h - from.h) * e };
+    opts.live.draw(ctx, R, { s, theme, frame, clock }, F);
+    this.lastLayout = null;
+    this.paintWatermark(ctx, W, H, theme, { x0: F.x, y0: F.y, ww: F.w, wh: F.h + wm * 0.15, tall, s, frame, liveRect: null });
+  }
+
+  // VS Code-style explorer: the files written so far, as a tree; new files flash in
+  drawExplorer(ctx, model, theme, opts, r) {
+    const { s } = r;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.fillStyle = theme.title; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = theme.border; ctx.fillRect(r.x + r.w - Math.max(1, s), r.y, Math.max(1, s), r.h);
+    const pad = 16 * s, rowH = Math.round(30 * s);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.font = `600 ${Math.round(12.5 * s)}px ${UI_STACK}`;
+    ctx.fillStyle = withAlpha(theme.fg, 0.55);
+    ctx.fillText('EXPLORER', r.x + pad, r.y + 22 * s);
+    ctx.font = `700 ${Math.round(14 * s)}px ${UI_STACK}`;
+    ctx.fillStyle = withAlpha(theme.fg, 0.85);
+    ctx.fillText(fitText(ctx, '⌄ ' + (opts.project || 'PROJECT').toUpperCase(), r.w - pad * 2), r.x + pad * 0.6, r.y + 52 * s);
+    // the tree of files that exist so far
+    const rows = [];
+    const shown = model.files.map((fl, i) => [fl.name, i]).filter(([, i]) => model.seen[i]);
+    const tree = { dirs: new Map(), files: [] };
+    for (const [name, i] of shown) {
+      const parts = name.split('/');
+      let node = tree;
+      for (const d of parts.slice(0, -1)) { if (!node.dirs.has(d)) node.dirs.set(d, { dirs: new Map(), files: [] }); node = node.dirs.get(d); }
+      node.files.push([parts[parts.length - 1], i]);
+    }
+    const walk = (node, depth) => {
+      for (const d of [...node.dirs.keys()].sort((a, b) => a.localeCompare(b))) { rows.push({ dir: d, depth }); walk(node.dirs.get(d), depth + 1); }
+      for (const [nm, i] of node.files.sort((a, b) => a[0].localeCompare(b[0]))) rows.push({ name: nm, i, depth });
+    };
+    walk(tree, 0);
+    const top = r.y + 72 * s;
+    const fit = Math.max(1, Math.floor((r.h - (top - r.y) - 8 * s) / rowH));
+    const activeRow = rows.findIndex((row) => row.i === model.active);
+    const first = Math.max(0, Math.min(rows.length - fit, activeRow - Math.floor(fit * 0.6)));
+    ctx.font = `${Math.round(15 * s)}px ${UI_STACK}`;
+    for (let k = 0; k < fit && first + k < rows.length; k++) {
+      const row = rows[first + k];
+      const y = top + k * rowH;
+      const indent = r.x + pad * 0.6 + row.depth * 16 * s;
+      if (row.dir) {
+        ctx.fillStyle = withAlpha(theme.fg, 0.75);
+        ctx.fillText(fitText(ctx, '⌄ ' + row.dir, r.x + r.w - indent - pad * 0.5), indent, y + rowH / 2);
+        continue;
+      }
+      // when a file first appears, it flashes with the accent colour
+      const born = model.firstSeen && isFinite(model.firstSeen[row.i]) ? model.firstSeen[row.i] : -1e9;
+      const age = model.now - born;
+      const active = row.i === model.active;
+      if (active) { ctx.fillStyle = withAlpha(theme.accent, 0.16); ctx.fillRect(r.x, y, r.w - Math.max(1, s), rowH); ctx.fillStyle = theme.accent; ctx.fillRect(r.x, y, Math.max(2, 3 * s), rowH); }
+      if (age < 1400) { ctx.fillStyle = withAlpha(theme.accent, 0.32 * (1 - age / 1400)); ctx.fillRect(r.x, y, r.w - Math.max(1, s), rowH); }
+      const fx = indent + 16 * s;
+      ctx.fillStyle = langColor(langFor(row.name, model.files[row.i].languageId));
+      ctx.beginPath(); ctx.arc(fx, y + rowH / 2, 4.5 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = active ? theme.fg : withAlpha(theme.fg, 0.72);
+      ctx.fillText(fitText(ctx, row.name, r.x + r.w - fx - 14 * s - pad * 0.5), fx + 12 * s, y + rowH / 2);
+    }
+    ctx.restore();
   }
 
   paintCaption(ctx, W, H, theme, opts, L) {
@@ -264,8 +355,19 @@ export class Renderer {
     }
     if (opts.tabs !== false) {
       ctx.font = `${Math.round(17 * s)}px ${UI_STACK}`;
-      for (const fi of model.openFiles()) {
-        const name = model.files[fi].name;
+      let open = model.openFiles();
+      const baseName = (fi) => model.files[fi].name.split('/').pop();
+      const tabW = (fi) => Math.round(ctx.measureText(baseName(fi)).width + 64 * s) + Math.round(2 * s);
+      // with lots of files open, drop the oldest tabs so the active one is always on screen
+      const room = x0 + ww - 80 * s - tx;
+      while (open.length > 1) {
+        let used = 0;
+        for (const fi of open) { used += tabW(fi); if (fi === model.active) break; }
+        if (used <= room) break;
+        open = open.slice(1);
+      }
+      for (const fi of open) {
+        const name = baseName(fi);
         const tw = Math.round(ctx.measureText(name).width + 64 * s);
         const active = fi === model.active;
         ctx.fillStyle = active ? theme.tabActive : theme.tabIdle;
@@ -280,6 +382,16 @@ export class Renderer {
       }
     }
     ctx.fillStyle = theme.border; ctx.fillRect(x0, y0 + barH, ww, Math.max(1, s));
+
+    // file explorer down the left side (folders, or lots of files)
+    const explorerMode = opts.explorer || 'auto';
+    const showExplorer = explorerMode === 'on' || (explorerMode === 'auto' && !tall && (model.files.length >= 4 || model.files.some((fl) => fl.name.includes('/'))));
+    let cx0 = x0, cww = ww;
+    if (showExplorer) {
+      const ew = Math.round(Math.min(ww * (tall ? 0.34 : 0.24), 330 * s));
+      this.drawExplorer(ctx, model, theme, opts, { x: x0, y: y0 + barH + Math.max(1, s), w: ew, h: wh - barH - Math.max(1, s), s });
+      cx0 = x0 + ew; cww = ww - ew;
+    }
 
     // code area
     const f = model.active;
@@ -296,7 +408,7 @@ export class Renderer {
       const longest = finalText.split('\n').reduce((m, l) => Math.max(m, l.replace(/\t/g, '    ').length), 0) + 2;
       const finalLines = finalText.split('\n').length;
       const digitsW = Math.max(2, String(finalLines).length) * charW + (tall ? 36 : 56) * s;
-      const avail = ww - digitsW - 24 * s;
+      const avail = cww - digitsW - 24 * s;
       if (longest * charW > avail) {
         const k = Math.max(0.65, avail / (longest * charW));
         fontPx *= k; lineH = Math.round(fontPx * 1.55);
@@ -310,8 +422,8 @@ export class Renderer {
     const visible = Math.max(3, Math.floor(ch / lineH));
     const digits = Math.max(2, String(lines.length).length);
     const gutterW = opts.lineNumbers === false ? Math.round(24 * s) : Math.round(digits * charW + (tall ? 36 : 56) * s);
-    const codeX = x0 + gutterW;
-    const codeW = ww - gutterW - Math.round(24 * s);
+    const codeX = cx0 + gutterW;
+    const codeW = cww - gutterW - Math.round(24 * s);
     const visibleCols = Math.max(10, Math.floor(codeW / charW));
 
     // cursor position (line/col) from the offset
@@ -340,7 +452,7 @@ export class Renderer {
     this.lastActive = f;
 
     ctx.save();
-    ctx.beginPath(); ctx.rect(x0, cy0 - 4 * s, ww, ch + 8 * s); ctx.clip();
+    ctx.beginPath(); ctx.rect(cx0, cy0 - 4 * s, cww, ch + 8 * s); ctx.clip();
     const first = Math.floor(cam.y);
     const yOff = (cam.y - first) * lineH;
     const xShift = cam.x * charW;
@@ -354,7 +466,7 @@ export class Renderer {
       if (li >= lines.length) break;
       const y = cy0 + r * lineH - yOff;
       const mid = y + lineH / 2;
-      if (li === curLine) { ctx.fillStyle = theme.lineHi; ctx.fillRect(x0, y, ww, lineH); }
+      if (li === curLine) { ctx.fillStyle = theme.lineHi; ctx.fillRect(cx0, y, cww, lineH); }
       if (selRanges && selRanges[li]) {
         const [c1, c2] = selRanges[li];
         ctx.fillStyle = theme.sel;
@@ -397,7 +509,7 @@ export class Renderer {
     {
       const cyScreen = cy0 + (curLine - first) * lineH - yOff + lineH / 2;
       const cxScreen = codeX + curCol * charW - xShift;
-      this.lastFocus = { cursorX: cxScreen, codeLeft: x0, y: Math.max(cy0, Math.min(cy0 + ch, cyScreen)) };
+      this.lastFocus = { cursorX: cxScreen, codeLeft: cx0, y: Math.max(cy0, Math.min(cy0 + ch, cyScreen)) };
     }
     // cursor
     const sinceEdit = model.now - model.lastEdit[f];
@@ -416,10 +528,17 @@ export class Renderer {
       opts.live.draw(ctx, liveRect, { s, theme, frame, clock });
     }
 
-    this.lastLayout = { x0, y0, ww, wh, liveRect, tall, s, frame, codeTop: y0 + barH };
+    this.lastLayout = { x0, y0, ww, wh, liveRect, tall, s, frame, codeTop: y0 + barH, cx0, cww };
     if (!opts.noOverlay) this.paintWatermark(ctx, W, H, theme, this.lastLayout);
     ctx.restore();
   }
+}
+
+function fitText(ctx, text, maxW) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return t + '…';
 }
 
 function wrapText(ctx, text, maxW) {

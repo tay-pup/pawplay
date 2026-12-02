@@ -72,6 +72,8 @@ bindChoice($('scope'), (v) => set('record.scope', v));
 bindChoice($('playIn'), (v) => set('playIn', v));
 bindChoice($('liveMode2'), (v) => set('live.mode', v));
 bindChoice($('zoom'), (v) => set('view.zoom', v));
+bindChoice($('explorer'), (v) => set('view.explorer', v));
+bindChoice($('showMode2'), (v) => set('showcase.mode', v));
 $('introTitle').oninput = (e) => { set('cards.introTitle', e.target.value); drawCards(); };
 $('handle').oninput = (e) => { set('cards.handle', e.target.value); drawCards(); };
 function drawCards() {
@@ -128,6 +130,8 @@ function render() {
   setChoice($('playIn'), s.playIn || 'player');
   setChoice($('liveMode2'), s['live.mode'] || 'auto');
   setChoice($('zoom'), s['view.zoom'] || 'off');
+  setChoice($('explorer'), s['view.explorer'] || 'auto');
+  setChoice($('showMode2'), s['showcase.mode'] || 'auto');
   if (document.activeElement !== $('introTitle')) $('introTitle').value = s['cards.introTitle'] || '';
   if (document.activeElement !== $('handle')) $('handle').value = s['cards.handle'] || '';
   drawCards();

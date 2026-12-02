@@ -75,6 +75,7 @@ function sidebarHtml(webview, extUri) {
       <button id="autoFile" class="btn primary grow" title="Type out the file you have open"><i class="codicon codicon-file-code"></i> This file</button>
       <button id="autoSel" class="btn grow" title="Type only the selected code into the rest of the file"><i class="codicon codicon-selection"></i> Selection</button>
       <button id="autoPick" class="btn icon" title="Choose several files"><i class="codicon codicon-files"></i></button>
+      <button id="autoFolder" class="btn icon" title="Type a whole folder"><i class="codicon codicon-folder-opened"></i></button>
     </div>
     <div>
       <div class="label">Typing style</div>
@@ -157,6 +158,8 @@ function settingsHtml(webview, extUri) {
       <button class="tile" data-v="strong"><b><i class="codicon codicon-zoom-in"></i> Strong</b><span>Close-up while typing. Very TikTok.</span></button>
     </div>
     <label class="switch"><span>Line numbers</span><input type="checkbox" data-key="view.lineNumbers"></label>
+    <div class="row"><span class="grow">File explorer next to the code</span>
+      <div class="seg" id="explorer"><button data-v="auto">Auto</button><button data-v="on">Always</button><button data-v="off">Never</button></div></div>
     <label class="switch"><span>Format Markdown (headings, bold, tables) like a preview</span><input type="checkbox" data-key="view.formatMarkdown"></label>
     <div class="lock"><i class="codicon codicon-lock"></i><span class="grow">The "made with Pawplay" badge is always included.</span></div>
   </section>
@@ -219,6 +222,14 @@ function settingsHtml(webview, extUri) {
     </div>
     <div class="slider"><span>Terminal text size</span><output></output><input type="range" min="14" max="40" step="1" data-key="live.fontSize" data-fmt="px"></div>
     <label class="switch"><span>Run the page's JavaScript in the browser view (sealed off from your files and the internet)</span><input type="checkbox" data-key="live.runJs"></label>
+    <h2>Showcase ending</h2>
+    <p class="muted small">After the code is typed, the page goes full screen and Pawplay clicks, types and presses keys in it, with a pointer you can see. Write your own steps in the player's Live view tab.</p>
+    <div class="tiles" id="showMode2" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <button class="tile" data-v="off"><b><i class="codicon codicon-circle-slash"></i> Off</b><span>The video ends with the code.</span></button>
+      <button class="tile" data-v="auto"><b><i class="codicon codicon-sparkle"></i> Auto</b><span>Clicks through whatever looks clickable.</span></button>
+      <button class="tile" data-v="script"><b><i class="codicon codicon-list-ordered"></i> My steps</b><span>Plays the steps you wrote for each recording.</span></button>
+    </div>
+    <div class="slider"><span>Auto showcase length</span><output></output><input type="range" min="3" max="30" step="1" data-key="showcase.seconds" data-fmt="sec"></div>
   </section>
 
   <section id="typing">
@@ -329,6 +340,15 @@ function playerHtml(webview, extUri) {
         <label class="switch"><span>Run the page's JavaScript</span><input id="runJs" type="checkbox"></label>
         <button id="tryPage" class="btn block" style="margin-top:8px"><i class="codicon codicon-inspect"></i> Try the page</button>
         <p class="muted small" style="margin:6px 0 0">Pauses and lets you click around the real, running page. The page runs sealed off: it can't reach your files or the internet. Images show as placeholders.</p>
+        <div class="label" style="margin-top:14px">Showcase ending</div>
+        <div class="seg" id="showMode"><button data-v="off">Off</button><button data-v="auto">Auto</button><button data-v="script">My steps</button></div>
+        <p class="muted small" id="showHint" style="margin:6px 0 0"></p>
+        <div class="slider" id="showSecsRow"><span class="label">Length</span><output id="showSecsOut"></output><input id="showSecs" type="range" min="3" max="30" step="1"></div>
+        <div id="showScriptRow">
+          <textarea id="showScript" rows="8" spellcheck="false" style="width:100%;font-family:var(--vscode-editor-font-family,monospace);font-size:12px" placeholder="click #start&#10;click .cookie x10&#10;wait 1&#10;key ArrowUp x3&#10;type #name Hello!&#10;drag 20% 50% to 80% 50%"></textarea>
+          <p class="muted small" style="margin:4px 0 0">One step per line: <b>click</b>, <b>key</b>, <b>type</b>, <b>drag</b>, <b>move</b>, <b>wait</b>. Aim with a CSS selector (<code>#buy</code>, <code>.card@3</code> for the 4th) or a spot on the page (<code>50% 40%</code>). Add <code>x5</code> to repeat.</p>
+          <p class="small" id="showErrors" style="margin:4px 0 0;color:var(--vscode-errorForeground,#f48771)"></p>
+        </div>
       </div>
     </div>
     <div class="tabpage hidden" data-page="clip">

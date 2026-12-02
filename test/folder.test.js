@@ -1,0 +1,42 @@
+// Type-a-folder: what gets picked, what gets skipped, and the order
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { scanFolder, languageFor } = require('../src/folder');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pawplay-folder-'));
+const put = (p, text) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), text); };
+put('app.js', 'console.log(1)');
+put('style.css', 'body{}');
+put('index.html', '<p>hi</p>');
+put('README.md', '# hi');
+put('.env', 'SECRET=1');
+put('keys/server.pem', '---');
+put('package-lock.json', '{}');
+put('node_modules/x/index.js', 'x');
+put('.git/HEAD', 'ref');
+put('dist/bundle.js', 'x');
+put('lib/a.min.js', 'x');
+put('src/include/util.h', 'int f();');
+put('src/main.c', 'int main(){}');
+put('src/util.c', 'int f(){return 1;}');
+put('img/logo.png', 'not really a png');
+fs.writeFileSync(path.join(root, 'bin.dat2'), Buffer.from([1, 2, 0, 3]));
+put('big.txt', 'x'.repeat(300 * 1024));
+put('empty.txt', '   \n');
+
+const { keep, skipped } = scanFolder(root);
+const paths = keep.map((f) => f.path);
+assert.deepStrictEqual(paths, ['index.html', 'style.css', 'app.js', 'README.md', 'src/main.c', 'src/util.c', 'src/include/util.h']);
+const why = Object.fromEntries(skipped.map((s) => [s.path, s.why]));
+assert.strictEqual(why['.env'], 'private');
+assert.strictEqual(why['keys/server.pem'], 'private');
+assert.strictEqual(why['big.txt'], 'too big');
+assert.strictEqual(why['bin.dat2'], 'not code');
+assert.strictEqual(why['package-lock.json'], 'not code');
+assert(!paths.some((p) => p.includes('node_modules') || p.includes('dist') || p.includes('.git')));
+assert.strictEqual(languageFor('src/App.tsx'), 'typescriptreact');
+assert.strictEqual(languageFor('a/b/c.hpp'), 'cpp');
+fs.rmSync(root, { recursive: true, force: true });
+console.log(`folder ok: ${keep.length} kept, ${skipped.length} skipped (secrets, binaries, big and generated files)`);

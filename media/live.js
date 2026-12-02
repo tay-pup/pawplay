@@ -1,5 +1,6 @@
 // Pawplay live view: shows what the code does while it's being written.
-//  - Browser: HTML + CSS from the recording, rendered live (scripts don't run)
+//  - Browser: the page from the recording, rendered live (its JavaScript runs, sealed off)
+//  - Showcase: after the code, the page goes full screen and Pawplay plays with it
 //  - Terminal: a scripted terminal that "runs" the program once the code is done
 import { langFor } from './highlight.js';
 
@@ -22,7 +23,8 @@ export function defaultScript(tape) {
 export function mainFile(tape) {
   const files = tape.files || [];
   const code = files.filter((f) => !/\.(md|txt|json|css|html?|xml|ya?ml)$/i.test(f.name));
-  return code.find((f) => /\b(main|Main|Program|app|index)\b/.test(f.name)) || code[0] || null;
+  const base = (f) => f.name.split('/').pop();
+  return code.find((f) => /^(main|Main|Program|app|index)\./.test(base(f)) && !f.name.includes('/')) || code.find((f) => /^(main|Main|Program|app|index)\./.test(base(f))) || code[0] || null;
 }
 
 // ---------- terminal ----------
@@ -173,15 +175,33 @@ const PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http
 // Snapshot script injected into the running page: sends its current DOM (with canvas
 // drawings and form values baked in) to Pawplay whenever something changes.
 const SNAPSHOT_JS = `(function(){
-  var ID = __PAWPLAY_ID__, timer = null;
-  function send(){
+  var ID = __PAWPLAY_ID__, timer = null, down = false;
+  // copies the current frame of CSS animations/transitions onto the copy, so they show in the picture
+  function bakeAnimations(clone) {
+    var anims = document.getAnimations ? document.getAnimations() : [];
+    if (!anims.length) return;
+    var all = document.documentElement.querySelectorAll('*'), copy = clone.querySelectorAll('*');
+    var index = new Map(); for (var i = 0; i < all.length; i++) index.set(all[i], i);
+    anims.forEach(function(an){
+      var el = an.effect && an.effect.target; if (!el || !index.has(el)) return;
+      var c = copy[index.get(el)]; if (!c) return;
+      var cs = getComputedStyle(el), props = {};
+      try { (an.effect.getKeyframes() || []).forEach(function(k){ for (var p in k) if (['offset','easing','composite','computedOffset'].indexOf(p) < 0) props[p] = 1; }); } catch (e) {}
+      if (an.transitionProperty) props[an.transitionProperty] = 1;
+      var st = c.getAttribute('style') || '';
+      for (var p in props) { var css = p.replace(/[A-Z]/g, function(m){ return '-' + m.toLowerCase(); }); st += ';' + css + ':' + cs.getPropertyValue(css); }
+      c.setAttribute('style', st + ';animation:none;transition:none');
+    });
+  }
+  function send(extra){
     try {
       var clone = document.documentElement.cloneNode(true);
+      bakeAnimations(clone);
       var cs = document.querySelectorAll('canvas'), cd = clone.querySelectorAll('canvas');
       for (var i = 0; i < cs.length && i < cd.length; i++) {
         try { var im = document.createElement('img'); im.src = cs[i].toDataURL(); var r = cs[i].getBoundingClientRect();
-          im.setAttribute('style', 'width:' + r.width + 'px;height:' + r.height + 'px;' + (cs[i].getAttribute('style') || ''));
-          if (cs[i].className) im.className = cs[i].className; cd[i].replaceWith(im); } catch (e) {}
+          im.setAttribute('style', (cs[i].getAttribute('style') || '') + ';width:' + r.width + 'px;height:' + r.height + 'px');
+          if (cs[i].id) im.id = cs[i].id; if (cs[i].className) im.className = cs[i].className; cd[i].replaceWith(im); } catch (e) {}
       }
       var fs = document.querySelectorAll('input,textarea,select'), fd = clone.querySelectorAll('input,textarea,select');
       for (var j = 0; j < fs.length && j < fd.length; j++) {
@@ -192,16 +212,131 @@ const SNAPSHOT_JS = `(function(){
         else b.setAttribute('value', a.value);
       }
       var ss = clone.querySelectorAll('script'); for (var q = 0; q < ss.length; q++) ss[q].remove();
-      parent.postMessage({ pawplaySnapshot: true, id: ID, html: '<!DOCTYPE html>' + clone.outerHTML }, '*');
+      // keep the page's scroll position
+      var body = clone.querySelector('body');
+      if (body && (scrollY || scrollX)) body.setAttribute('style', (body.getAttribute('style') || '') + ';margin-top:' + (-scrollY + (parseFloat(getComputedStyle(document.body).marginTop) || 0)) + 'px');
+      var msg = { pawplaySnapshot: true, id: ID, html: '<!DOCTYPE html>' + clone.outerHTML };
+      if (extra) for (var x in extra) msg[x] = extra[x];
+      parent.postMessage(msg, '*');
     } catch (e) {}
   }
+  // ---- showcase: Pawplay plays with the page ----
+  function cssPath(el) {
+    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
+    var parts = [];
+    while (el && el.nodeType === 1 && el !== document.body && el !== document.documentElement) {
+      var n = 1, sib = el; while ((sib = sib.previousElementSibling)) if (sib.tagName === el.tagName) n++;
+      parts.unshift(el.tagName.toLowerCase() + ':nth-of-type(' + n + ')');
+      if (el.parentElement && el.parentElement.id) { parts.unshift('#' + CSS.escape(el.parentElement.id)); break; }
+      el = el.parentElement;
+    }
+    return parts.join(' > ') || 'body';
+  }
+  function candidates() {
+    var out = [], els = document.body ? document.body.querySelectorAll('*') : [];
+    for (var i = 0; i < els.length && i < 3000 && out.length < 24; i++) {
+      var el = els[i], tag = el.tagName, r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+      var st = getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.pointerEvents === 'none' || +st.opacity === 0) continue;
+      var native = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|CANVAS|SUMMARY)$/.test(tag) || el.hasAttribute('onclick') || el.getAttribute('role') === 'button';
+      var pointer = st.cursor === 'pointer' && !(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer');
+      if (!native && !pointer) continue;
+      out.push({ sel: cssPath(el), tag: tag.toLowerCase(), type: (el.type || '').toLowerCase(), area: r.width * r.height, x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+    return out;
+  }
+  function target(a) {
+    if (a.sel) {
+      var list; try { list = document.querySelectorAll(a.sel); } catch (e) { return null; }
+      var el = list[Math.min(list.length - 1, a.n || 0)]; if (!el) return null;
+      var r = el.getBoundingClientRect();
+      return { el: el, x: r.left + r.width * (a.fx == null ? 0.5 : a.fx), y: r.top + r.height * (a.fy == null ? 0.5 : a.fy) };
+    }
+    var x = a.x * innerWidth, y = a.y * innerHeight;
+    return { el: document.elementFromPoint(x, y) || document.body, x: x, y: y };
+  }
+  function mouse(type, p) {
+    var init = { bubbles: true, cancelable: true, composed: true, clientX: p.x, clientY: p.y, button: 0, buttons: down ? 1 : 0, view: window };
+    var isPtr = type.indexOf('pointer') === 0;
+    if (isPtr) { init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true; }
+    try { p.el.dispatchEvent(isPtr ? new PointerEvent(type, init) : new MouseEvent(type, init)); } catch (e) {}
+  }
+  function act(a) {
+    try {
+      if (a.type === 'key') {
+        var t = document.activeElement || document.body;
+        ['keydown', 'keyup'].forEach(function(k){ t.dispatchEvent(new KeyboardEvent(k, { key: a.key, code: a.code || '', keyCode: a.keyCode || 0, which: a.keyCode || 0, bubbles: true, cancelable: true })); });
+        return;
+      }
+      if (a.type === 'char') {
+        var f = document.activeElement;
+        if (f && ('value' in f)) { f.value += a.ch; f.dispatchEvent(new InputEvent('input', { bubbles: true, data: a.ch, inputType: 'insertText' })); }
+        var kc = a.ch.toUpperCase().charCodeAt(0);
+        ['keydown', 'keyup'].forEach(function(k){ (f || document.body).dispatchEvent(new KeyboardEvent(k, { key: a.ch, keyCode: kc, which: kc, bubbles: true })); });
+        return;
+      }
+      var p = target(a); if (!p) return;
+      if (a.type === 'click' || a.type === 'press') {
+        down = true; mouse('pointerdown', p); mouse('mousedown', p);
+        if (p.el.focus && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(p.el.tagName)) p.el.focus();
+      }
+      if (a.type === 'move' || a.type === 'drag') { mouse('pointermove', p); mouse('mousemove', p); }
+      if (a.type === 'click' || a.type === 'release') {
+        down = false; mouse('pointerup', p); mouse('mouseup', p);
+        if (a.type === 'click') mouse('click', p);
+      }
+      if (a.type === 'enter') { var e2 = document.activeElement || document.body; ['keydown', 'keyup'].forEach(function(k){ e2.dispatchEvent(new KeyboardEvent(k, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })); }); var form = e2.form; if (form) form.requestSubmit ? form.requestSubmit() : form.submit(); }
+    } catch (e) {}
+  }
+  addEventListener('message', function(e){
+    var d = e.data; if (!d || d.pawplayStep !== true || e.source !== parent) return;
+    (d.actions || []).forEach(act);
+    if (window.__pawplayAdvance) window.__pawplayAdvance(d.ms || 0);
+    var rects = {};
+    (d.q || []).forEach(function(a){ var p = target(a); if (p) rects[a.key] = [p.x, p.y]; });
+    send({ step: d.step, rects: rects, cands: d.wantCands ? candidates() : null, keys: !!(window.__pawplayListens && (window.__pawplayListens.keydown || window.__pawplayListens.keyup)), vw: innerWidth, vh: innerHeight });
+  });
   function soon(){ if (!timer) timer = setTimeout(function(){ timer = null; send(); }, 50); }
   new MutationObserver(soon).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   addEventListener('input', soon, true); addEventListener('change', soon, true); addEventListener('resize', soon);
-  addEventListener('load', send);
-  addEventListener('keydown', function(e){ if (e.key === 'Escape') parent.postMessage({ pawplayEscape: true, id: ID }, '*'); }, true);
+  addEventListener('load', function(){ send(); });
+  addEventListener('keydown', function(e){ if (e.key === 'Escape' && e.isTrusted) parent.postMessage({ pawplayEscape: true, id: ID }, '*'); }, true);
   setInterval(send, 350);
   send();
+})();`;
+
+// Runs first in the page. Silences half-typed script errors and notes which events the page listens for.
+const HEAD_JS = `addEventListener("error",function(e){e.preventDefault()},true);addEventListener("unhandledrejection",function(e){e.preventDefault()});(function(){var L=window.__pawplayListens={},o=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(t){L[t]=1;return o.apply(this,arguments)};})();`;
+
+// Export only: a virtual clock, so every video frame is exactly one frame of the page's time,
+// however long the frame takes to render. Timers, requestAnimationFrame, Date, performance.now,
+// Math.random (seeded) and CSS animations all follow it.
+const VIRTUAL_CLOCK_JS = `(function(){
+  var now = 0, seq = 0, timers = [], rafs = [], base = Date.now(), RD = Date;
+  function D(){ var a = Array.prototype.slice.call(arguments); if (!(this instanceof D)) return new RD(base + now).toString(); return a.length ? new (Function.prototype.bind.apply(RD, [null].concat(a)))() : new RD(base + now); }
+  D.prototype = RD.prototype; D.now = function(){ return base + now; }; D.parse = RD.parse; D.UTC = RD.UTC; window.Date = D;
+  try { performance.now = function(){ return now; }; } catch (e) {}
+  var seed = 1337; Math.random = function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  window.setTimeout = function(fn, ms){ var a = Array.prototype.slice.call(arguments, 2); timers.push({ id: ++seq, at: now + Math.max(0, +ms || 0), fn: fn, a: a }); return seq; };
+  window.setInterval = function(fn, ms){ var a = Array.prototype.slice.call(arguments, 2), every = Math.max(4, +ms || 0); timers.push({ id: ++seq, at: now + every, fn: fn, a: a, every: every }); return seq; };
+  window.clearTimeout = window.clearInterval = function(id){ timers = timers.filter(function(t){ return t.id !== id; }); };
+  window.requestAnimationFrame = function(fn){ rafs.push({ id: ++seq, fn: fn }); return seq; };
+  window.cancelAnimationFrame = function(id){ rafs = rafs.filter(function(r){ return r.id !== id; }); };
+  window.__pawplayAdvance = function(ms){
+    var end = now + Math.max(0, ms), guard = 0;
+    while (guard++ < 20000) {
+      var next = null; for (var i = 0; i < timers.length; i++) if (!next || timers[i].at < next.at || (timers[i].at === next.at && timers[i].id < next.id)) next = timers[i];
+      if (!next || next.at > end) break;
+      now = next.at;
+      if (next.every) next.at += next.every; else timers.splice(timers.indexOf(next), 1);
+      try { if (typeof next.fn === 'function') next.fn.apply(window, next.a); } catch (e) {}
+    }
+    now = end;
+    var due = rafs; rafs = [];
+    for (var j = 0; j < due.length; j++) { try { due[j].fn(now); } catch (e) {} }
+    if (document.getAnimations) document.getAnimations().forEach(function(an){ try { if (!an.__pp) { an.__pp = 1; an.pause(); an.currentTime = 0; } an.currentTime = (an.currentTime || 0) + ms; } catch (e) {} });
+  };
 })();`;
 
 export class BrowserPreview {
@@ -210,6 +345,7 @@ export class BrowserPreview {
     this.runJs = opts.runJs !== false && typeof document !== 'undefined';
     this.frame = null; this.loadId = 0; this.loadedSource = null; this.snapshot = null; this.snapshotId = -1;
     this.lastLoadWall = -1e9; this.lastLoadModel = -1e9; this.reloadTimer = null; this.waiters = [];
+    this.stepSeq = 0; this.stepWaiters = new Map(); this.lastStep = null; this.virtual = false;
     this.onMessage = (e) => {
       if (!this.frame || e.source !== this.frame.contentWindow) return;
       const d = e.data;
@@ -217,6 +353,11 @@ export class BrowserPreview {
       if (!d || d.pawplaySnapshot !== true || typeof d.html !== 'string' || d.id !== this.loadId) return;
       this.snapshot = d.html.slice(0, 4e6);
       this.snapshotId = d.id;
+      if (d.step != null) {
+        this.lastStep = d;
+        const sw = this.stepWaiters.get(d.step);
+        if (sw) { this.stepWaiters.delete(d.step); sw(d); }
+      }
       const w = this.waiters; this.waiters = [];
       w.forEach((fn) => fn());
     };
@@ -240,6 +381,19 @@ export class BrowserPreview {
       if (/\.css$/i.test(f.name)) css.set(f.name.toLowerCase(), model.texts[i] || '');
       if (/\.m?js$/i.test(f.name)) js.set(f.name.toLowerCase(), model.texts[i] || '');
     });
+    // links are relative to the HTML file's folder ("css/style.css", "../js/app.js", "/main.js")
+    const htmlDir = this.htmlName.includes('/') ? this.htmlName.slice(0, this.htmlName.lastIndexOf('/')) : '';
+    const resolve = (map, ref) => {
+      const clean = (ref || '').split(/[?#]/)[0].trim();
+      if (!clean || /^[a-z]+:|^\/\//i.test(clean)) return null;
+      const parts = (clean.startsWith('/') ? [] : htmlDir.split('/').filter(Boolean));
+      for (const seg of clean.split('/')) { if (!seg || seg === '.') continue; if (seg === '..') parts.pop(); else parts.push(seg); }
+      const full = parts.join('/').toLowerCase();
+      if (map.has(full)) return full;
+      const base = full.split('/').pop();
+      for (const k of map.keys()) if (k.split('/').pop() === base) return k;
+      return null;
+    };
     let src = model.texts[hi] || '';
     if (!/<body[\s>]/i.test(src)) src = `<body>${src}</body>`;
     const doc = new DOMParser().parseFromString(src, 'text/html');
@@ -248,14 +402,14 @@ export class BrowserPreview {
       if (!withScripts) { sc.remove(); return; }
       const srcAttr = sc.getAttribute('src');
       if (srcAttr) {
-        const name = srcAttr.split(/[?#]/)[0].split('/').pop().toLowerCase();
-        if (js.has(name)) { sc.removeAttribute('src'); sc.textContent = js.get(name); } else sc.remove();
+        const name = resolve(js, srcAttr);
+        if (name) { sc.removeAttribute('src'); sc.textContent = js.get(name); } else sc.remove();
       }
     });
     const linked = new Set();
     doc.querySelectorAll('link').forEach((l) => {
-      const href = (l.getAttribute('href') || '').split(/[?#]/)[0].split('/').pop().toLowerCase();
-      if (css.has(href)) { const st = doc.createElement('style'); st.textContent = css.get(href); l.replaceWith(st); linked.add(href); }
+      const href = /stylesheet/i.test(l.getAttribute('rel') || 'stylesheet') ? resolve(css, l.getAttribute('href')) : null;
+      if (href) { const st = doc.createElement('style'); st.textContent = css.get(href); l.replaceWith(st); linked.add(href); }
       else l.remove();
     });
     for (const [name, text] of css) if (!linked.has(name)) { const st = doc.createElement('style'); st.textContent = text; doc.head.appendChild(st); }
@@ -291,11 +445,14 @@ export class BrowserPreview {
     this.vw = vw; this.vh = vh;
   }
 
-  load(source) {
+  load(source, virtual = false) {
     this.loadId++;
     this.loadedSource = source;
+    this.virtual = virtual;
     this.lastLoadWall = performance.now();
-    const quiet = '<script>addEventListener("error",function(e){e.preventDefault()},true);addEventListener("unhandledrejection",function(e){e.preventDefault()});<\/script>';
+    // the page is drawn bigger than its CSS size, so canvases get a matching pixel ratio and stay sharp
+    const dpr = Math.max(1, Math.min(3, Math.round((this.dpr || 1) * 100) / 100));
+    const quiet = `<script>${HEAD_JS}try{Object.defineProperty(window,'devicePixelRatio',{get:function(){return ${dpr}},configurable:true})}catch(e){}${virtual ? VIRTUAL_CLOCK_JS : ''}<\/script>`;
     source = /<head(\s[^>]*)?>/i.test(source) ? source.replace(/<head(\s[^>]*)?>/i, (m) => m + quiet) : quiet + source;
     const page = source.replace('</body>', `<script>${SNAPSHOT_JS.replace('__PAWPLAY_ID__', String(this.loadId))}<\/script></body>`);
     this.frame.srcdoc = /<\/body>/i.test(page) ? page : page + `<script>${SNAPSHOT_JS.replace('__PAWPLAY_ID__', String(this.loadId))}<\/script>`;
@@ -321,8 +478,9 @@ export class BrowserPreview {
         // exporting: rerun the page at most every 400ms of recording time (and always at the end)
         if (opts.modelT - this.lastLoadModel >= 400 || opts.final || this.snapshotId < 0) {
           this.lastLoadModel = opts.modelT;
-          await this.load(source);
-          await this.settle(30);
+          // run the fresh page for a moment on the virtual clock, so animations have drawn something
+          await this.load(source, true);
+          await this.step(400, [], [], false);
         }
       } else if (performance.now() - this.lastLoadWall > 250) {
         this.load(source);
@@ -338,14 +496,16 @@ export class BrowserPreview {
   // start (or await) a render of the current page at the given size
   update(model, w, h, phone, s = 1, opts = {}) {
     // page width in CSS pixels: phone-sized for narrow panes, otherwise sized to the pane so text stays readable
-    const vw = phone ? 390 : Math.max(480, Math.min(1280, Math.round(w / s * 0.85)));
-    const vh = Math.max(200, Math.round(vw * h / Math.max(1, w)));
+    const vw = opts.viewport ? opts.viewport.vw : phone ? 390 : Math.max(480, Math.min(1280, Math.round(w / s * 0.85)));
+    const vh = opts.viewport ? opts.viewport.vh : Math.max(200, Math.round(vw * h / Math.max(1, w)));
+    this.dpr = w / vw;
     return this.currentXhtml(model, vw, vh, opts).then((xhtml) => {
       if (xhtml == null) return null;
       const key = `${w}x${h}|${vw}|${xhtml}`;
       if (key === this.key && this.img) return this.img;
       if (this.pending && this.pending.key === key) return this.pending.p;
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 0 ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${vh}">${xhtml}</foreignObject></svg>`;
+      const page = fitToViewport(xhtml, vw, vh, w / vw);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}" viewBox="0 0 ${vw} ${vh}"><foreignObject x="0" y="0" width="${vw}" height="${vh}">${page}</foreignObject></svg>`;
       const img = new Image();
       const p = new Promise((resolve) => {
         img.onload = () => { if (!this.pending || this.pending.key === key) { this.img = img; this.key = key; } resolve(img); };
@@ -356,6 +516,28 @@ export class BrowserPreview {
       p.then(() => { if (this.pending && this.pending.key === key) this.pending = null; });
       return p;
     });
+  }
+
+  // showcase: run the finished page fresh, at the full-screen size (virtual clock when exporting)
+  startShowcase(model, vw, vh, virtual, dpr) {
+    const doc = this.pageDoc(model, true);
+    this.dpr = dpr || this.dpr;
+    if (!doc) return Promise.resolve();
+    this.ensureFrame(vw, vh);
+    this.showcaseLoaded = true;
+    this.lastStep = null;
+    return this.load('<!DOCTYPE html>' + doc.documentElement.outerHTML, virtual).then(() => this.settle(virtual ? 5 : 60));
+  }
+  // do some actions in the page, move its clock on (virtual), and get a fresh picture back
+  step(ms, actions, queries, wantCands) {
+    if (!this.frame || !this.frame.contentWindow) return Promise.resolve(null);
+    const id = ++this.stepSeq;
+    const p = new Promise((resolve) => {
+      this.stepWaiters.set(id, resolve);
+      setTimeout(() => { if (this.stepWaiters.has(id)) { this.stepWaiters.delete(id); resolve(null); } }, 1500);
+    });
+    this.frame.contentWindow.postMessage({ pawplayStep: true, step: id, ms, actions, q: queries, wantCands }, '*');
+    return p;
   }
 
   // put the real, running page on screen so it can be clicked (player only, while paused)
@@ -377,6 +559,19 @@ export class BrowserPreview {
   dispose() {
     if (this.frame) { window.removeEventListener('message', this.onMessage); this.frame.remove(); this.frame = null; }
   }
+}
+
+// The picture is drawn larger than the page (w px for a vw-wide page), and inside an SVG picture
+// vh/vw units and @media sizes measure the picture, not the page. Rewrite them to the page's size.
+function fitToViewport(xhtml, vw, vh, k) {
+  const units = (css) => css.replace(/(-?\d*\.?\d+)(dvh|svh|lvh|vh|dvw|svw|lvw|vw|vmin|vmax)\b/g, (m, n, u) => {
+    const base = u.endsWith('h') ? vh : u.endsWith('w') ? vw : u === 'vmin' ? Math.min(vw, vh) : Math.max(vw, vh);
+    return `${+(n * base / 100).toFixed(2)}px`;
+  });
+  const media = (css) => css.replace(/@media[^{]*\{/g, (q) => q.replace(/(\d*\.?\d+)px/g, (m, n) => `${+(n * k).toFixed(2)}px`));
+  return xhtml
+    .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (m, a, css, b) => a + media(units(css)) + b)
+    .replace(/style="([^"]*)"/g, (m, css) => `style="${units(css)}"`);
 }
 
 function drawBrowser(ctx, r, env, preview) {
@@ -402,9 +597,129 @@ function drawBrowser(ctx, r, env, preview) {
   // live dot
   ctx.fillStyle = '#28c840'; ctx.beginPath(); ctx.arc(ax + aw - 18 * s, ay + ah / 2, 5 * s, 0, 7); ctx.fill();
   const body = { x: r.x, y: r.y + barH, w: r.w, h: r.h - barH };
-  if (preview.img) ctx.drawImage(preview.img, body.x, body.y, body.w, body.h);
+  if (preview.img) {
+    if (env.cover && preview.vw && preview.vh) {
+      // the page is already laid out at its final size; show it filling the growing window
+      const k = Math.max(body.w / preview.vw, body.h / preview.vh);
+      const dw = preview.vw * k, dh = preview.vh * k;
+      ctx.save(); ctx.beginPath(); ctx.rect(body.x, body.y, body.w, body.h); ctx.clip();
+      ctx.drawImage(preview.img, body.x + (body.w - dw) / 2, body.y, dw, dh);
+      ctx.restore();
+    } else ctx.drawImage(preview.img, body.x, body.y, body.w, body.h);
+  }
   ctx.restore();
 }
+
+
+// ---------- showcase ----------
+// One step per line. Targets are CSS selectors (#buy, .card:nth-of-type(3), .card@2 for the 3rd match)
+// or page positions (50% 40%).
+//   click #cookie x10        click (10 times)
+//   key ArrowUp x3           press a key        type #name Hello!    type into a field
+//   drag 20% 50% to 80% 50%  drag the mouse     move 50% 50%         move the pointer
+//   wait 1.5                 pause (seconds)    # comment
+const KEY_CODES = { Enter: 13, ' ': 32, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Escape: 27, Tab: 9, Backspace: 8 };
+const KEY_LABELS = { ArrowLeft: '←', ArrowUp: '↑', ArrowRight: '→', ArrowDown: '↓', ' ': 'Space', Enter: 'Enter ⏎' };
+function parseTarget(words) {
+  // returns [target, wordsUsed]
+  if (words.length >= 2 && /^-?\d+(\.\d+)?%$/.test(words[0]) && /^-?\d+(\.\d+)?%$/.test(words[1])) return [{ x: parseFloat(words[0]) / 100, y: parseFloat(words[1]) / 100 }, 2];
+  if (!words.length) return [null, 0];
+  let sel = words[0], n = 0;
+  const m = /^(.*)@(\d+)$/.exec(sel);
+  if (m) { sel = m[1]; n = +m[2]; }
+  return [{ sel, n }, 1];
+}
+export function parseShowcase(text) {
+  const actions = [];
+  let t = 0, errors = 0;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    const [cmd, ...rest] = line.split(/\s+/);
+    const c = cmd.toLowerCase();
+    let times = 1, every = null;
+    const xm = rest.length && /^x(\d+)$/i.exec(rest[rest.length - 1]);
+    if (xm) { times = Math.min(200, +xm[1]); rest.pop(); }
+    if (c === 'wait' || c === 'pause') { t += Math.max(0, Math.min(60, parseFloat(rest[0]) || 1)) * 1000; continue; }
+    if (c === 'click' || c === 'tap') {
+      const [tg] = parseTarget(rest);
+      if (!tg) { errors++; continue; }
+      t += 650; // the pointer travels there first
+      every = times > 1 ? Math.max(90, Math.min(260, 2200 / times)) : 0;
+      for (let i = 0; i < times; i++) { actions.push(Object.assign({ type: 'click', t }, tg)); t += i < times - 1 ? every : 0; }
+      t += 350;
+      continue;
+    }
+    if (c === 'move' || c === 'hover') { const [tg] = parseTarget(rest); if (!tg) { errors++; continue; } t += 700; actions.push(Object.assign({ type: 'move', t }, tg)); t += 250; continue; }
+    if (c === 'drag') {
+      const [a, used] = parseTarget(rest);
+      const r2 = rest.slice(used).filter((w) => w.toLowerCase() !== 'to');
+      const [b] = parseTarget(r2);
+      if (!a || !b) { errors++; continue; }
+      t += 650; actions.push(Object.assign({ type: 'press', t }, a));
+      const steps = 18;
+      for (let i = 1; i <= steps; i++) {
+        const k = i / steps;
+        const mid = a.sel || b.sel ? Object.assign({}, k < 1 ? a : b, { lerp: [a, b, k] }) : { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+        actions.push(Object.assign({ type: 'drag', t: t + i * 45 }, mid));
+      }
+      t += steps * 45 + 40; actions.push(Object.assign({ type: 'release', t }, b)); t += 350;
+      continue;
+    }
+    if (c === 'key' || c === 'press') {
+      let key = rest.join(' ') || 'Enter';
+      if (/^space$/i.test(key)) key = ' ';
+      const short = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', enter: 'Enter', esc: 'Escape', tab: 'Tab' }[key.toLowerCase()];
+      if (short) key = short;
+      t += 250;
+      for (let i = 0; i < times; i++) { actions.push({ type: 'key', t, key, code: key === ' ' ? 'Space' : key.length === 1 ? 'Key' + key.toUpperCase() : key, keyCode: KEY_CODES[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0) }); t += 280; }
+      t += 120;
+      continue;
+    }
+    if (c === 'type' || c === 'write') {
+      const [tg, used] = parseTarget(rest);
+      const words = rest.slice(used);
+      const textToType = words.join(' ');
+      if (!tg) { errors++; continue; }
+      t += 650; actions.push(Object.assign({ type: 'click', t }, tg)); t += 300;
+      for (const ch of textToType) { actions.push({ type: 'char', t, ch }); t += ch === ' ' ? 110 : 70 + ((ch.charCodeAt(0) * 37) % 60); }
+      t += 300;
+      continue;
+    }
+    if (c === 'enter' || c === 'submit') { t += 250; actions.push({ type: 'enter', t }); t += 300; continue; }
+    errors++;
+  }
+  return { actions, end: t, errors };
+}
+
+// auto: click through whatever looks clickable on the page (and press keys if the page listens for them)
+export function autoShowcase(cands, listensKeys, seconds, vw, vh) {
+  const lines = [];
+  const budget = Math.max(3, seconds) * 1000;
+  const sorted = (cands || []).slice(0, 16);
+  const big = sorted.filter((c) => c.tag !== 'canvas' && c.tag !== 'input' && c.tag !== 'a').sort((a, b) => b.area - a.area)[0];
+  const canvas = sorted.find((c) => c.tag === 'canvas');
+  if (big && big.area > 0.06 * vw * vh) lines.push(`click ${big.sel} x8`);
+  if (canvas) { lines.push(`click ${canvas.sel}`); lines.push('wait 0.6'); }
+  for (const c of sorted) {
+    if (c === big && big.area > 0.06 * vw * vh) continue;
+    if (c.tag === 'a') continue;
+    if (c.tag === 'canvas') continue;
+    if (c.tag === 'input' && /^(text|search|email|)$/.test(c.type)) { lines.push(`type ${c.sel} Hello from Pawplay!`); continue; }
+    if (c.tag === 'textarea') { lines.push(`type ${c.sel} Made with Pawplay`); continue; }
+    if (c.tag === 'input' && /^(range|color|file|date|time)$/.test(c.type)) continue;
+    lines.push(`click ${c.sel}`);
+    lines.push('wait 0.3');
+  }
+  if (listensKeys) lines.push('key ArrowRight x3', 'key ArrowDown x3', 'key ArrowLeft x3', 'key ArrowUp x3', 'key Space x2');
+  if (!lines.length) lines.push('move 50% 40%', 'wait 1', 'move 30% 60%', 'wait 1', 'move 70% 30%');
+  const plan = parseShowcase(lines.join('\n'));
+  plan.actions = plan.actions.filter((a) => a.t < budget - 400);
+  plan.end = budget;
+  return plan;
+}
+
+function easeInOut(x) { return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }
 
 // ---------- controller used by the player and the exporter ----------
 export class LiveController {
@@ -420,6 +735,26 @@ export class LiveController {
     this.shell = settings['live.shell'] || 'bash';
     this.fontSize = +settings['live.fontSize'] || 24;
     if (this.browser) this.browser.runJs = settings['live.runJs'] !== false;
+    this.showMode = settings['showcase.mode'] || 'auto';
+    this.showSecs = Math.max(3, Math.min(60, +settings['showcase.seconds'] || 8));
+    this.buildShowPlan();
+  }
+  setShowcase(script) { this.tape.showcase = script; this.buildShowPlan(); }
+  buildShowPlan() {
+    const script = (this.tape.showcase || '').trim();
+    this.showScripted = this.showMode === 'script' && !!script;
+    this.showPlan = this.showScripted ? parseShowcase(script) : null;
+    this.show = null; // restart the run
+  }
+  showOn() { return this.showMode !== 'off' && this.kind() === 'browser' && this.browser.runJs; }
+  showStart() { return this.model.duration + 700; }
+  showLength() { return SHOW_EXPAND + (this.showPlan ? this.showPlan.end + 1200 : this.showSecs * 1000) + 300; }
+  // where the recording should switch to normal speed (terminal or showcase)
+  slowFrom() {
+    const k = this.kind();
+    if (k === 'terminal' && !this.terminal.empty) return this.termStart() - 300;
+    if (this.showOn()) return this.showStart();
+    return null;
   }
   setScript(script) { this.terminal.setScript(script); }
   hasHtml() { return this.model.files.some((f) => /\.html?$/i.test(f.name)); }
@@ -431,13 +766,19 @@ export class LiveController {
     return this.terminal.empty ? null : 'terminal';
   }
   // extra time after the code finishes (terminal plays then)
-  extra() { return this.kind() === 'terminal' && !this.terminal.empty ? this.terminal.duration + 800 : 0; }
+  extra() {
+    if (this.kind() === 'terminal' && !this.terminal.empty) return this.terminal.duration + 800;
+    if (this.showOn()) return 700 + this.showLength();
+    return 0;
+  }
   termStart() { return this.model.duration + 600; }
 
   // rect is known only at draw time; the renderer calls back with it
   frameOpts(t, waitList, info = {}) {
     const k = this.kind();
     if (!k) return null;
+    if (k === 'browser' && this.showOn() && t >= this.showStart()) return this.showcaseOpts(t, waitList);
+    if (this.browser.showcaseLoaded) { this.browser.showcaseLoaded = false; this.browser.loadedSource = null; this.show = null; }
     return {
       kind: k,
       draw: (ctx, r, env) => {
@@ -452,6 +793,138 @@ export class LiveController {
         }
       }
     };
+  }
+
+  // the full-screen ending: grows the browser, runs the page, plays the steps, draws a pointer
+  showcaseOpts(t, waitList) {
+    const rel = t - this.showStart();
+    const p = Math.max(0, Math.min(1, rel / SHOW_EXPAND));
+    const actT = rel - SHOW_EXPAND - 300; // time on the step clock
+    const virtual = !!waitList;
+    const self = this;
+    if (!this.show || actT < this.show.lastT - 1 || this.show.virtual !== virtual) this.show = { started: null, lastT: -Infinity, next: 0, rects: {}, plan: this.showPlan, virtual, keys: [], clicks: [] };
+    const sh = this.show;
+    const finish = (r) => { if (r && r.rects) Object.assign(sh.rects, r.rects); if (r && r.cands && !sh.plan) sh.plan = autoShowcase(r.cands, r.keys, self.showSecs, r.vw || 390, r.vh || 700); };
+    return {
+      kind: 'browser',
+      showcase: { p, t: actT, sh, self },
+      draw: (ctx, r, env, finalRect) => {
+        const barH = Math.round(58 * env.s);
+        const F = finalRect || r;
+        const fb = { w: F.w, h: F.h - barH };
+        const phone = fb.w / fb.h < 0.9;
+        const vw = phone ? 390 : Math.max(480, Math.min(1440, Math.round(fb.w / env.s * 0.8)));
+        const vh = Math.max(200, Math.round(vw * fb.h / Math.max(1, fb.w)));
+        // 1) start the page fresh at its final size
+        if (!sh.started) {
+          sh.started = this.browser.startShowcase(this.model, vw, vh, virtual, fb.w / vw).then(() => this.browser.step(0, [], [], !sh.plan)).then(finish);
+          if (waitList) waitList.push(sh.started);
+        }
+        // 2) steps due since the last frame, once per time
+        if (actT > sh.lastT && sh.started) {
+          const plan = sh.plan;
+          const due = [];
+          if (plan) while (sh.next < plan.actions.length && plan.actions[sh.next].t <= actT) due.push(plan.actions[sh.next++]);
+          for (const a of due) {
+            if (a.type === 'click') sh.clicks.push({ t: a.t, a });
+            if (a.type === 'key') sh.keys.push({ t: a.t, label: KEY_LABELS[a.key] || a.key });
+          }
+          // ask where the next few targets are, so the pointer can head there
+          const q = [];
+          if (plan) for (let i = sh.next; i < plan.actions.length && q.length < 3; i++) { const a = plan.actions[i]; if (a.sel || a.lerp) q.push(Object.assign({ key: i }, a.lerp ? a.lerp[a.lerp[2] < 0.5 ? 0 : 1] : a)); }
+          const ms = sh.lastT === -Infinity ? 0 : Math.max(0, Math.min(250, actT - sh.lastT));
+          const go = () => this.browser.step(virtual ? ms : 0, due.map((a) => (a.lerp ? lerpTarget(a, sh.rects) : a)), q, !sh.plan).then(finish);
+          const stepP = sh.started.then(go);
+          sh.lastT = actT;
+          if (waitList) waitList.push(stepP.then(() => this.browser.update(this.model, fb.w, fb.h, false, env.s, { wait: true, viewport: { vw, vh }, modelT: t })));
+        }
+        this.browser.update(this.model, fb.w, fb.h, false, env.s, { wait: !!waitList, viewport: { vw, vh }, modelT: t });
+        this.lastBrowserRect = { x: r.x, y: r.y + barH, w: r.w, h: r.h - barH };
+        drawBrowser(ctx, r, Object.assign({ cover: true }, env), this.browser);
+        // 3) the pointer, click ripples and keycaps (once the window is full size)
+        if (p >= 1) drawShowcaseOverlay(ctx, this.lastBrowserRect, env, sh, actT, this.browser.vw || vw, this.browser.vh || vh);
+      }
+    };
+  }
+}
+
+const SHOW_EXPAND = 900;
+
+// a drag step aimed at elements: resolve to page coordinates from the latest rects
+function lerpTarget(a) { const [s0, s1, k] = a.lerp; if (s0.sel || s1.sel) return k < 0.5 ? Object.assign({}, a, s0, { type: a.type, lerp: undefined }) : Object.assign({}, a, s1, { type: a.type, lerp: undefined }); return a; }
+
+function pagePoint(a, rects, i, vw, vh) {
+  if (!a) return null;
+  if (a.sel || a.lerp) { const r = rects[i]; return r ? { x: r[0], y: r[1] } : null; }
+  if (a.x != null) return { x: a.x * vw, y: a.y * vh };
+  return null;
+}
+
+function drawShowcaseOverlay(ctx, body, env, sh, at, vw, vh) {
+  const s = env.s;
+  const plan = sh.plan;
+  const toCanvas = (pt) => ({ x: body.x + pt.x / vw * body.w, y: body.y + pt.y / vh * body.h });
+  // the pointer: rests at the last target, glides to the next one
+  let pos = { x: vw * 0.5, y: vh * 0.78 };
+  if (plan) {
+    let prevI = -1, nextI = -1;
+    for (let i = 0; i < plan.actions.length; i++) {
+      const a = plan.actions[i];
+      if (!/^(click|move|press|drag|release)$/.test(a.type)) continue;
+      if (a.t <= at) prevI = i; else { nextI = i; break; }
+    }
+    if (prevI >= 0) { const pp = pagePoint(plan.actions[prevI], sh.rects, prevI, vw, vh); if (pp) { pos = pp; sh.lastPos = pp; } else if (sh.lastPos) pos = sh.lastPos; }
+    if (nextI >= 0) {
+      const a = plan.actions[nextI];
+      const np = pagePoint(a, sh.rects, nextI, vw, vh);
+      const lead = Math.min(550, a.t - (prevI >= 0 ? plan.actions[prevI].t : -600));
+      const k = (at - (a.t - lead)) / Math.max(1, lead);
+      if (np && k > 0) { const e = easeInOut(Math.min(1, k)); pos = { x: pos.x + (np.x - pos.x) * e, y: pos.y + (np.y - pos.y) * e }; }
+    }
+  }
+  const c = toCanvas(pos);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(body.x, body.y, body.w, body.h); ctx.clip();
+  // ripples
+  for (const cl of sh.clicks) {
+    const age = at - cl.t;
+    if (age < 0 || age > 520) continue;
+    const rp = pagePoint(cl.a, sh.rects, plan.actions.indexOf(cl.a), vw, vh) || pos;
+    const cc = toCanvas(rp);
+    const k = age / 520;
+    ctx.strokeStyle = `rgba(250, 208, 0, ${0.9 * (1 - k)})`; ctx.lineWidth = 5 * s * (1 - k) + 1;
+    ctx.beginPath(); ctx.arc(cc.x, cc.y, (10 + 46 * k) * s, 0, Math.PI * 2); ctx.stroke();
+  }
+  sh.clicks = sh.clicks.filter((cl) => at - cl.t < 600 && cl.t <= at + 1);
+  // pointer (pressed = slightly smaller)
+  const pressed = sh.clicks.some((cl) => at - cl.t >= 0 && at - cl.t < 110);
+  const k = (pressed ? 0.86 : 1) * 1.25 * s;
+  ctx.translate(c.x, c.y); ctx.scale(k, k);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(0, 30); ctx.lineTo(7.5, 23); ctx.lineTo(12.5, 34); ctx.lineTo(17.5, 32); ctx.lineTo(12.5, 21.5); ctx.lineTo(22, 21.5); ctx.closePath();
+  ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.shadowColor = 'transparent'; ctx.lineWidth = 2; ctx.strokeStyle = '#111111'; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.restore();
+  // keycaps along the bottom
+  const recent = sh.keys.filter((kk) => at - kk.t >= 0 && at - kk.t < 700);
+  sh.keys = sh.keys.filter((kk) => at - kk.t < 800 && kk.t <= at + 1);
+  if (recent.length) {
+    const kk = recent[recent.length - 1];
+    const age = at - kk.t;
+    const alpha = age < 80 ? age / 80 : age > 500 ? Math.max(0, 1 - (age - 500) / 200) : 1;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = `700 ${Math.round(30 * s)}px ${UI}`;
+    const w = Math.max(70 * s, ctx.measureText(kk.label).width + 44 * s), h = 66 * s;
+    const x = body.x + body.w / 2 - w / 2, y = body.y + body.h - h - 40 * s + (age < 120 ? 4 * s : 0);
+    ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 18 * s;
+    rr(ctx, x, y, w, h, 14 * s); ctx.fillStyle = 'rgba(20,20,28,0.88)'; ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2 * s; ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(kk.label, x + w / 2, y + h / 2 + 1 * s);
+    ctx.restore();
   }
 }
 

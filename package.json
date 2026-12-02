@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -136,6 +136,12 @@
         "title": "Open Settings",
         "category": "Pawplay",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "pawplay.autoTypeFolder",
+        "title": "Auto-type a whole folder",
+        "category": "Pawplay",
+        "icon": "$(folder-opened)"
       }
     ],
     "menus": {
@@ -173,6 +179,11 @@
         {
           "command": "pawplay.autoReplay",
           "when": "!explorerResourceIsFolder",
+          "group": "pawplay@1"
+        },
+        {
+          "command": "pawplay.autoTypeFolder",
+          "when": "explorerResourceIsFolder",
           "group": "pawplay@1"
         }
       ],
@@ -547,6 +558,43 @@
           "type": "string",
           "default": "",
           "description": "Your handle shown on the end card, e.g. @taypup."
+        },
+        "pawplay.view.explorer": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumDescriptions": [
+            "When there are folders or 4+ files",
+            "Always",
+            "Never"
+          ],
+          "default": "auto",
+          "description": "Show a file explorer next to the code in the player and in videos. New files flash in as they're written."
+        },
+        "pawplay.showcase.mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "auto",
+            "script"
+          ],
+          "enumDescriptions": [
+            "The video ends with the code",
+            "Click through whatever looks clickable",
+            "Play the steps written for each recording"
+          ],
+          "default": "auto",
+          "description": "Showcase ending for web pages: after the code is typed, the page goes full screen and Pawplay plays with it."
+        },
+        "pawplay.showcase.seconds": {
+          "type": "number",
+          "default": 8,
+          "minimum": 3,
+          "maximum": 30,
+          "description": "Length of the automatic showcase, in seconds."
         }
       }
     },

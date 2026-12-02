@@ -6,6 +6,7 @@ const path = require('path');
 const { Recorder } = require('./recorder');
 const { Player, fmt } = require('./player');
 const { generate, generateInsertion } = require('./generator');
+const { scanFolder, languageFor } = require('./folder');
 const { Library, validate } = require('./library');
 const { playerHtml, sidebarHtml, settingsHtml } = require('./webviews');
 const { runProject } = require('./runner');
@@ -14,11 +15,11 @@ const SPEEDS = [1, 2, 3, 5, 10, 25, 50, 100, 250];
 const SETTING_KEYS = [
   'playIn', 'maxPauseMs', 'countdownSeconds', 'defaultSpeed', 'askSpeedBeforeReplay',
   'record.scope', 'record.cursor', 'record.openPlayerAfter',
-  'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed',
+  'auto.wordsPerMinute', 'auto.typos', 'auto.fixMistakes', 'auto.autocomplete', 'auto.hopAround', 'auto.randomSeed', 'view.explorer',
   'export.format', 'export.videoType', 'export.resolution', 'export.fps', 'export.speed', 'export.askWhere', 'export.folder',
   'view.theme', 'view.aspect', 'view.title', 'view.frame', 'view.fontSize', 'view.lineNumbers', 'view.formatMarkdown',
   'live.mode', 'live.shell', 'live.size', 'live.fontSize', 'live.runJs',
-  'view.zoom', 'cards.intro', 'cards.introTitle', 'cards.outro', 'cards.handle'
+  'view.zoom', 'showcase.mode', 'showcase.seconds', 'cards.intro', 'cards.introTitle', 'cards.outro', 'cards.handle'
 ];
 
 let ctx, recorder, editorPlayer, library, sidebar, recItem, playItem, speedItem, stopItem, timer;
@@ -132,6 +133,7 @@ function activate(context) {
   reg('pawplay.replayRecording', () => vscode.commands.executeCommand('workbench.view.extension.pawplay'));
   reg('pawplay.autoReplay', (uri, uris) => autoType(uri, uris));
   reg('pawplay.autoReplaySelection', () => autoTypeSelection());
+  reg('pawplay.autoTypeFolder', (uri) => autoTypeFolder(uri instanceof vscode.Uri ? uri : undefined));
   reg('pawplay.pauseResume', () => editorPlayer.togglePause());
   reg('pawplay.stop', () => editorPlayer.stop());
   reg('pawplay.changeSpeed', async () => { const s = await askSpeed(editorPlayer.playing ? editorPlayer.speed : undefined, true); if (s) editorPlayer.setSpeed(s); });
@@ -212,6 +214,9 @@ async function autoType(uri, uris) {
   else if (uri instanceof vscode.Uri) targets = [uri];
   else if (vscode.window.activeTextEditor) targets = [vscode.window.activeTextEditor.document.uri];
   if (!targets.length) { vscode.window.showInformationMessage('Pawplay: open a file to auto-type it.'); return; }
+  if (targets.length === 1 && targets[0].scheme === 'file') {
+    try { if (fs.statSync(targets[0].fsPath).isDirectory()) return autoTypeFolder(targets[0]); } catch (_) {}
+  }
   const files = [], events = [];
   let offset = 0;
   for (const u of targets) {
@@ -227,6 +232,50 @@ async function autoType(uri, uris) {
   }
   if (!events.length) { vscode.window.showInformationMessage('Pawplay: there is nothing to type in that file.'); return; }
   finishAuto({ version: 1, kind: 'auto', files, events, duration: events[events.length - 1].t });
+}
+
+// ---------- auto-type a whole folder ----------
+async function autoTypeFolder(folderUri) {
+  if (!folderUri) {
+    const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Type this folder', defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
+    if (!picked || !picked.length) return;
+    folderUri = picked[0];
+  }
+  const root = folderUri.fsPath;
+  const rootName = path.basename(root) || 'project';
+  const { keep, skipped } = scanFolder(root);
+  if (!keep.length) { vscode.window.showInformationMessage(`Pawplay: there are no code files to type in ${rootName}.`); return; }
+  const kb = (n) => (n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`);
+  const items = keep.map((f) => ({ label: f.path, description: kb(f.size), picked: true, file: f }));
+  const skippedNote = skipped.length ? ` · skipping ${skipped.length} (${[...new Set(skipped.map((x) => x.why))].join(', ')})` : '';
+  const chosen = await vscode.window.showQuickPick(items, {
+    canPickMany: true,
+    title: `Pawplay: type ${rootName}`,
+    placeHolder: `${keep.length} files, typed top to bottom${skippedNote}. Untick any you want to leave out.`
+  });
+  if (!chosen || !chosen.length) return;
+  const opts = autoOpts();
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pawplay: typing ${rootName}`, cancellable: true }, async (progress, token) => {
+    const files = [], events = [];
+    let offset = 0;
+    for (let i = 0; i < chosen.length; i++) {
+      if (token.isCancellationRequested) return null;
+      const f = chosen[i].file;
+      progress.report({ message: `${i + 1}/${chosen.length} ${f.path}`, increment: 100 / chosen.length });
+      await new Promise((r) => setImmediate(r));
+      const id = files.length;
+      const text = f.text.replace(/\r\n/g, '\n');
+      let evs;
+      try { evs = generate(text, Object.assign({}, opts, { seed: opts.seed + i * 7919 })); } catch (e) { vscode.window.showWarningMessage(`Pawplay skipped ${f.path}: ${e.message}`); continue; }
+      if (!evs.length) continue;
+      files.push({ id, name: f.path, languageId: languageFor(f.path), eol: 'lf', initial: '' });
+      for (const ev of evs) events.push(Object.assign({}, ev, { f: id, t: ev.t + offset }));
+      offset = events[events.length - 1].t + 1500;
+    }
+    return { files, events };
+  });
+  if (!result || !result.events.length) return;
+  finishAuto({ version: 1, kind: 'auto', root: rootName, name: `Auto · ${rootName}`, files: result.files, events: result.events, duration: result.events[result.events.length - 1].t });
 }
 
 async function autoTypeSelection() {
@@ -292,6 +341,7 @@ function openPlayer(id, opts = {}) {
     name: () => (library.list(cfg().get('maxPauseMs')).find((i) => i.id === id) || {}).name || tape.name,
     saveTrim: (trim) => library.update(id, (t) => { if (trim) t.trim = trim; else delete t.trim; }),
     saveTerminal: (terminal) => library.update(id, (t) => { t.terminal = terminal; }),
+    saveShowcase: (script) => library.update(id, (t) => { t.showcase = script; }),
     opts
   });
 }
@@ -314,6 +364,7 @@ function wirePlayer(panel, loadTape, hooks) {
         case 'setting': await cfg().update(m.key, m.value, vscode.ConfigurationTarget.Global); break;
         case 'trim': if (hooks.saveTrim) hooks.saveTrim(m.trim); break;
         case 'terminal': if (hooks.saveTerminal) hooks.saveTerminal(m.terminal); break;
+        case 'showcase': if (hooks.saveShowcase) hooks.saveShowcase(m.script); break;
         case 'run': {
           const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Pawplay: running your code', cancellable: false }, (progress) =>
             runProject(m.files || [], m.inputs || [], (msg) => progress.report({ message: msg })));
@@ -405,6 +456,7 @@ class SidebarProvider {
           case 'autoFile': autoType(); break;
           case 'autoSelection': autoTypeSelection(); break;
           case 'autoPick': autoPick(); break;
+          case 'autoFolder': autoTypeFolder(); break;
           case 'open': openItem(m.id); break;
           case 'export': openPlayer(m.id, { autoExport: true }); break;
           case 'rename': {

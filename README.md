@@ -34,7 +34,9 @@ Click the **play-paw** icon in the Activity Bar.
 - forgets a `;` and goes back to fix it
 - "accepts autocomplete" on long names
 
-Type out a **whole file**, several files, or just a **selection** (perfect for showing one method being added to an existing file). Pick a **typing style** (Careful, Natural, Messy, Fast) or fine-tune it in Settings. The end result is always **exactly** your code.
+Type out a **whole file**, several files, a **whole folder**, or just a **selection** (perfect for showing one method being added to an existing file). Pick a **typing style** (Careful, Natural, Messy, Fast) or fine-tune it in Settings. The end result is always **exactly** your code.
+
+**Type a whole folder.** Click the folder button (or right-click a folder in the Explorer → *Auto-type a whole folder*) and Pawplay types the entire project, file after file, with a **file explorer** in the video where each new file flashes in. It types in the order a person would (the page, then styles, then code; C/C++ headers before sources) and you get a checklist to untick anything. It skips what doesn't belong in a video: `node_modules`, `.git`, build output, lockfiles, images and other binaries, minified files, and anything private like `.env` files and keys.
 
 **Recordings.** Everything you record or auto-type is saved. Click one to open it, or hover to export, rename or delete it.
 
@@ -60,8 +62,21 @@ Turn on **Live view** and Pawplay shows the result next to the code, in the play
 - **Browser** for HTML, CSS and JavaScript: the page builds itself as the code is typed, in a real browser frame. Linked stylesheets and scripts are picked up automatically, and the page's JavaScript really runs, so lists built in code, canvas drawings and live counters all show up in the video. The page runs sealed off from your files and the internet. Images show as placeholders.
 - **Try the page:** pause, click **Try the page** in the Live view tab, and the real running page appears over the preview so you can click buttons and type into it. Press **Esc** or **Done trying** to go back.
 
-<img src="images/try-page.png" alt="Trying the real running page inside the Pawplay player" width="860">
+- **Showcase ending:** once the code is typed, the page grows to fill the whole video and Pawplay **plays with it**: clicking buttons, pressing keys, typing into fields and dragging, with a pointer, click ripples and on-screen keys so viewers can follow. **Auto** clicks through whatever looks clickable; **My steps** plays a little script you write in the Live view tab:
+
+  ```
+  click #start
+  click .cookie x10
+  key ArrowUp x3
+  type #name Hello!
+  drag 20% 50% to 80% 50%
+  wait 1.5
+  ```
+
+  Aim at a CSS selector (`.card@3` is the 4th match) or a spot on the page (`50% 40%`). In exported videos the page runs on a frame-perfect clock, so animations play at their real speed however long the video takes to render.
 - **Terminal** for everything else: once the code is finished, a styled terminal "runs" it: the command is typed, the output prints, and inputs get typed in. It always plays at normal speed, even in a 250x video, so people can read it.
+
+<img src="images/try-page.png" alt="Trying the real running page inside the Pawplay player" width="860">
 
 **Run it for real** fills the terminal with your program's **actual output**. Pawplay runs your finished code with the tools on your PC and types in any answers you give it:
 

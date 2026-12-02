@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 — Whole folders and showcase endings
+
+- **Auto-type a whole folder:** pick a folder (sidebar folder button, or right-click a folder in the Explorer) and Pawplay types the entire project. A checklist lets you leave files out. Junk and private files (`node_modules`, `.git`, build output, lockfiles, binaries, `.env`, keys) are skipped automatically.
+- Files are typed in a natural order: HTML, then CSS, then code; C/C++ headers before sources.
+- **File explorer** next to the code in the player and in videos, with new files flashing in as they're written (Settings → Video look: Auto, Always or Never).
+- Tabs keep the file being typed on screen, even with lots of files open.
+- **Showcase ending:** after the code, the page goes full screen and Pawplay clicks, types, presses keys and drags in it, with a visible pointer, click ripples and keycaps. Auto mode, or write your own steps in the Live view tab.
+- Exported videos run the page on a frame-perfect virtual clock: animations, timers and canvas drawings play at their true speed, and CSS animations now show up in the browser view.
+- Canvas drawings in the browser view are drawn at full resolution.
+- Fixed: pages using `100vh`/`100vw` or `@media` widths were laid out for the size of the video instead of the page (full-height layouts and responsive pages now look right).
+- Live view understands folders: `css/style.css`, `../js/app.js` and friends are linked properly, and *Run it for real* keeps subfolders (C/C++ headers in other folders are found too).
+
 ## 1.4.0 — Zoom, cards and real JavaScript
 
 - **Zoom & focus:** the camera smoothly zooms in on the line being typed and eases back out when typing pauses. Off, Gentle or Strong, in the player's Look tab and in Settings.

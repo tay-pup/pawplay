@@ -60,7 +60,7 @@ export function estimate(range, speed, fps, slowFrom, cards) {
 }
 
 export async function exportTape({ model, theme, view, format, height, aspect, fps, speed, range, onProgress, cancelled, forceSoftware, live, cards }) {
-  const slowFrom = live && live.kind() === 'terminal' ? live.termStart() - 300 : null;
+  const slowFrom = live ? live.slowFrom() : null;
   const [W, H] = frameSize(height, aspect);
   const softMp4 = format === 'mp4' && (forceSoftware || !(await canEncode('mp4', W, H, fps)));
   const canvas = document.createElement('canvas');

@@ -13,6 +13,8 @@ const runExe = (dir, n) => path.join(dir, WIN ? `${n}.exe` : n);
 // C/C++: make stdout unbuffered so prompts show up before the program waits for input
 const UNBUF_C = '#include <stdio.h>\n__attribute__((constructor)) static void pawplay_unbuffer(void) { setvbuf(stdout, NULL, _IONBF, 0); }\n';
 
+// headers kept in their own folders (include/, src/) need -I so #include "x.h" finds them
+const incDirs = (files) => [...new Set(files.filter((x) => /\.(h|hpp|hh|hxx)$/i.test(x)).map((x) => x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : '.'))].map((d) => '-I' + d);
 const LANGS = [
   { id: 'python', test: /\.py$/i, tools: [['python3'], ['python'], ['py', '-3']], steps: (t, f) => [{ cmd: [...t, '-u', f], show: `python ${f}` }] },
   { id: 'js', test: /\.(m|c)?js$/i, tools: [['node']], steps: (t, f) => [{ cmd: [...t, f], show: `node ${f}` }] },
@@ -29,12 +31,12 @@ const LANGS = [
   {
     id: 'cpp', test: /\.(cpp|cc|cxx|c\+\+)$/i, tools: [['g++'], ['clang++']],
     prepare: (dir) => fs.writeFileSync(path.join(dir, 'pawplay_unbuf.c'), UNBUF_C),
-    steps: (t, f, files) => [{ cmd: [...t, '-std=c++17', '-O1', '-x', 'c++', ...files.filter((x) => /\.(cpp|cc|cxx|c\+\+)$/i.test(x)), '-x', 'c', 'pawplay_unbuf.c', '-o', WIN ? 'app.exe' : 'app'], show: `g++ ${f} -o app`, compile: true }, { cmd: ['@app'], show: exe('app') }]
+    steps: (t, f, files) => [{ cmd: [...t, '-std=c++17', '-O1', ...incDirs(files), '-x', 'c++', ...files.filter((x) => /\.(cpp|cc|cxx|c\+\+)$/i.test(x)), '-x', 'c', 'pawplay_unbuf.c', '-o', WIN ? 'app.exe' : 'app'], show: `g++ ${f} -o app`, compile: true }, { cmd: ['@app'], show: exe('app') }]
   },
   {
     id: 'c', test: /\.c$/i, tools: [['gcc'], ['clang']],
     prepare: (dir) => fs.writeFileSync(path.join(dir, 'pawplay_unbuf.c'), UNBUF_C),
-    steps: (t, f, files) => [{ cmd: [...t, ...files.filter((x) => /\.c$/i.test(x)), 'pawplay_unbuf.c', '-o', WIN ? 'app.exe' : 'app'], show: `gcc ${f} -o app`, compile: true }, { cmd: ['@app'], show: exe('app') }]
+    steps: (t, f, files) => [{ cmd: [...t, ...incDirs(files), ...files.filter((x) => /\.c$/i.test(x)), 'pawplay_unbuf.c', '-o', WIN ? 'app.exe' : 'app'], show: `gcc ${f} -o app`, compile: true }, { cmd: ['@app'], show: exe('app') }]
   },
   { id: 'java', test: /\.java$/i, tools: [['java']], steps: (t, f) => [{ cmd: [...t, f], show: `java ${f}` }] },
   { id: 'go', test: /\.go$/i, tools: [['go']], slow: true, steps: (t, f) => [{ cmd: [...t, 'run', f], show: `go run ${f}` }] },
@@ -62,7 +64,8 @@ function findTool(lang) {
 
 function pickMain(files) {
   const code = files.filter((f) => LANGS.some((l) => l.test.test(f.name)));
-  return code.find((f) => /^(main|Main|Program|app|index)\./.test(f.name)) || code.find((f) => /\b(static\s+void\s+Main|def main|func main|fn main|int main|public static void main)\b/.test(f.text)) || code[0] || null;
+  const base = (f) => path.basename(f.name);
+  return code.find((f) => /^(main|Main|Program|app|index)\./.test(base(f))) || code.find((f) => /\b(static\s+void\s+Main|def main|func main|fn main|int main|public static void main)\b/.test(f.text)) || code[0] || null;
 }
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -134,12 +137,14 @@ async function runProject(files, inputs, onProgress) {
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pawplay-run-'));
   try {
-    for (const f of files) fs.writeFileSync(path.join(dir, path.basename(f.name)), f.text);
+    // keep the project's folders; refuse anything that would land outside the temp folder
+    const rel = (f) => { const r = path.normalize(f.name).replace(/^([/\\])+/, ''); return r.startsWith('..') ? path.basename(f.name) : r; };
+    for (const f of files) { const out = path.join(dir, rel(f)); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, f.text); }
     if (lang.prepare) lang.prepare(dir, tool);
-    const names = files.map((f) => path.basename(f.name));
+    const names = files.map((f) => rel(f).split(path.sep).join('/'));
     const script = [];
     let warning = '';
-    for (const step of lang.steps(tool, path.basename(main.name), names)) {
+    for (const step of lang.steps(tool, rel(main).split(path.sep).join('/'), names)) {
       if (onProgress) onProgress(step.quiet ? 'Building…' : step.compile ? 'Compiling…' : 'Running…');
       const r = await runStep(step, dir, step.compile || step.quiet ? [] : inputs);
       if ((step.compile || step.quiet) && r.code !== 0) {

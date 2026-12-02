@@ -16,6 +16,7 @@ bindChoice($('scope'), (v) => { send('setting', { key: 'record.scope', value: v 
 $('autoFile').onclick = () => send('autoFile');
 $('autoSel').onclick = () => send('autoSelection');
 $('autoPick').onclick = () => send('autoPick');
+$('autoFolder').onclick = () => send('autoFolder');
 document.querySelectorAll('#presets [data-p]').forEach((b) => b.addEventListener('click', () => {
   const p = PRESETS[b.dataset.p];
   Object.assign(state.settings, p);
