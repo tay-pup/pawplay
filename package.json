@@ -3,7 +3,7 @@
   "publisher": "tay-pup",
   "displayName": "Pawplay",
   "description": "Record your coding and replay it at up to 250x for videos, or have any file typed out like a real person wrote it: hopping around, fixing typos, using autocomplete.",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "preview": true,
   "license": "MIT",
   "engines": {

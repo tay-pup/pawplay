@@ -32,21 +32,56 @@ export function mainFile(tape) {
 //   $ dotnet run          a command, typed out
 //   Guess a number:       program output, printed
 //   > {50}                {…} is typed by the "user" as input
+//   \e[36mcyan\e[0m       colours (ANSI codes, written as \e[…m)
+//   \e[2J                 on its own line: the program cleared the screen
+const SGR16 = ['#7f848e', '#ff6b6b', '#7ee787', '#ffd866', '#6cb6ff', '#d2a8ff', '#56d4dd', '#e6e6e6'];
+const SGR16B = ['#9aa0a6', '#ff8585', '#a6f0a6', '#ffe58a', '#8cc8ff', '#e2c2ff', '#7ee8f0', '#ffffff'];
+function color256(n) {
+  if (n < 8) return SGR16[n];
+  if (n < 16) return SGR16B[n - 8];
+  if (n >= 232) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; }
+  const i = n - 16, c = (k) => (k ? 55 + k * 40 : 0);
+  return `rgb(${c(Math.floor(i / 36))},${c(Math.floor(i / 6) % 6)},${c(i % 6)})`;
+}
+function applySgr(state, params) {
+  const p = params === '' ? [0] : params.split(';').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < p.length; i++) {
+    const n = p[i];
+    if (n === 0) { state.color = null; state.bold = false; }
+    else if (n === 1) state.bold = true;
+    else if (n === 22) state.bold = false;
+    else if (n >= 30 && n <= 37) state.color = SGR16[n - 30];
+    else if (n >= 90 && n <= 97) state.color = SGR16B[n - 90];
+    else if (n === 39) state.color = null;
+    else if (n === 38 && p[i + 1] === 5) { state.color = color256(p[i + 2] || 0); i += 2; }
+    else if (n === 38 && p[i + 1] === 2) { state.color = `rgb(${p[i + 2] || 0},${p[i + 3] || 0},${p[i + 4] || 0})`; i += 4; }
+    else if ((n === 48 || n === 58) && (p[i + 1] === 5 || p[i + 1] === 2)) i += p[i + 1] === 5 ? 2 : 4; // backgrounds are ignored
+  }
+}
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Extended_Pictographic}/u;
+const CLEAR_LINE = /^\s*\\e\[[23]J\s*$/;
 export function parseScript(text) {
   const lines = [];
+  const state = { color: null, bold: false };
   for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
-    if (/^\$\s?/.test(raw)) { lines.push({ cmd: true, parts: [{ in: true, text: raw.replace(/^\$\s?/, '') }] }); continue; }
-    // {…} is typed input; \{ \} \\ are literal characters
+    if (/^\$\s?/.test(raw)) { state.color = null; state.bold = false; lines.push({ cmd: true, parts: [{ in: true, text: raw.replace(/^\$\s?/, '') }] }); continue; }
+    if (CLEAR_LINE.test(raw)) { lines.push({ cmd: false, clear: true, parts: [] }); continue; }
+    // {…} is typed input; \{ \} \\ are literal characters; \e[…m changes colour
     const parts = [];
     let buf = '', inInput = false;
+    const cut = () => { if (buf) parts.push(inInput ? { in: true, text: buf } : { in: false, text: buf, color: state.color, bold: state.bold }); buf = ''; };
     for (let i = 0; i < raw.length; i++) {
       const ch = raw[i];
       if (ch === '\\' && i + 1 < raw.length && '{}\\'.includes(raw[i + 1])) { buf += raw[++i]; continue; }
-      if (!inInput && ch === '{') { if (buf) parts.push({ in: false, text: buf }); buf = ''; inInput = true; continue; }
+      if (ch === '\\' && raw[i + 1] === 'e' && raw[i + 2] === '[') {
+        const m = /^\\e\[([0-9;]*)([A-Za-z])/.exec(raw.slice(i));
+        if (m) { if (m[2] === 'm') { cut(); applySgr(state, m[1]); } i += m[0].length - 1; continue; }
+      }
+      if (!inInput && ch === '{') { cut(); inInput = true; continue; }
       if (inInput && ch === '}') { parts.push({ in: true, text: buf }); buf = ''; inInput = false; continue; }
       buf += ch;
     }
-    if (buf || !parts.length) parts.push({ in: inInput, text: buf });
+    if (buf || !parts.length) parts.push(inInput ? { in: true, text: buf } : { in: false, text: buf, color: state.color, bold: state.bold });
     lines.push({ cmd: false, parts });
   }
   while (lines.length && !lines[lines.length - 1].cmd && lines[lines.length - 1].parts.every((p) => !p.text)) lines.pop();
@@ -58,6 +93,7 @@ function schedule(lines) {
   const steps = []; // {line, part, start, perChar, len}
   let t = 0;
   lines.forEach((ln, li) => {
+    if (ln.clear) { t += 450; steps.push({ li, clear: true, start: t }); t += 250; return; }
     if (ln.cmd) {
       t += 500;
       const text = ln.parts[0].text;
@@ -72,7 +108,9 @@ function schedule(lines) {
         t += p.text.length * 140 + 350;
       } else {
         steps.push({ li, pi, start: t, perChar: 0, len: p.text.length });
-        t += 70;
+        // colour changes split a line into parts; only pause once the line's output is printed
+        const next = ln.parts[pi + 1];
+        if (!next || next.in) t += 70;
       }
     });
   });
@@ -81,23 +119,28 @@ function schedule(lines) {
 
 export class Terminal {
   constructor(script) { this.setScript(script); }
-  setScript(script) { this.script = script || ''; this.lines = parseScript(this.script); this.plan = schedule(this.lines); }
+  setScript(script) {
+    this.script = script || ''; this.lines = parseScript(this.script); this.plan = schedule(this.lines);
+    // longest output line in columns (commands get the prompt too), capped so one huge line can't shrink everything
+    this.widest = Math.min(140, this.lines.reduce((w, ln) => Math.max(w, (ln.cmd ? 12 : 0) + ln.parts.reduce((n, p) => n + [...p.text].reduce((k, ch) => k + (WIDE.test(ch) ? 2 : 1), 0), 0)), 0));
+  }
   get duration() { return this.plan.duration; }
   get empty() { return !this.lines.length; }
   // visible text at time tau (ms since the terminal started)
   stateAt(tau) {
     const shown = this.lines.map(() => []);
-    let typing = false, cursorLine = 0;
+    let typing = false, cursorLine = 0, from = 0;
     for (const st of this.plan.steps) {
       if (tau < st.start) break;
+      if (st.clear) { from = st.li + 1; cursorLine = st.li; continue; }
       const part = this.lines[st.li].parts[st.pi];
       const n = st.perChar ? Math.min(st.len, Math.floor((tau - st.start) / st.perChar)) : st.len;
-      shown[st.li].push({ in: part.in, cmd: this.lines[st.li].cmd, text: part.text.slice(0, n) });
+      shown[st.li].push({ in: part.in, cmd: this.lines[st.li].cmd, color: part.color, bold: part.bold, text: part.text.slice(0, n) });
       if (st.perChar && n < st.len) typing = true;
       cursorLine = st.li;
     }
     const lastIdx = shown.reduce((acc, l, i) => (l.length ? i : acc), -1);
-    return { shown: shown.slice(0, lastIdx + 1), typing, cursorLine, done: tau >= this.plan.duration };
+    return { shown: lastIdx >= from ? shown.slice(from, lastIdx + 1) : [], cleared: from > 0, typing, cursorLine, done: tau >= this.plan.duration };
   }
 }
 
@@ -123,11 +166,16 @@ function drawTerminal(ctx, r, env, term, tau) {
   ctx.fillText(shell === 'powershell' ? '▸ PowerShell' : '▸ Terminal', r.x + 20 * s, r.y + barH / 2);
   ctx.fillStyle = theme.accent; ctx.fillRect(r.x, r.y + barH - 2 * s, r.w, Math.max(1, 2 * s));
   // body
-  const fontPx = Math.max(9, Math.round((env.fontSize || 24) * s));
+  let fontPx = Math.max(9, Math.round((env.fontSize || 24) * s));
+  const padX = 20 * s, top = r.y + barH + 14 * s;
+  // wide output (ASCII-art banners, tables) shrinks the text to fit instead of wrapping, down to ~55%
+  ctx.font = `${fontPx}px ${MONO}`;
+  const widest = term && !term.empty ? term.widest : 0;
+  const fitCols = (r.w - padX * 2) / ctx.measureText('M').width;
+  if (widest > fitCols) fontPx = Math.max(9, Math.round(fontPx * Math.max(0.55, fitCols / (widest + 1))));
   const lh = Math.round(fontPx * 1.5);
   ctx.font = `${fontPx}px ${MONO}`;
   const charW = ctx.measureText('M').width;
-  const padX = 20 * s, top = r.y + barH + 14 * s;
   const maxLines = Math.max(2, Math.floor((r.h - barH - 28 * s) / lh));
   const maxCols = Math.max(8, Math.floor((r.w - padX * 2) / charW));
   const prompt = shell === 'powershell' ? 'PS C:\\project> ' : '~/project $ ';
@@ -139,15 +187,17 @@ function drawTerminal(ctx, r, env, term, tau) {
     let col = 0;
     const push = (text, color, bold) => {
       for (const ch of text) {
-        if (col >= maxCols) { rows.push(row); row = []; col = 0; }
+        const wide = WIDE.test(ch);
+        if (col + (wide ? 2 : 1) > maxCols) { rows.push(row); row = []; col = 0; }
         row.push([ch, color, bold]); col++;
+        if (wide) { row.push([' ', color, bold]); col++; } // emoji and CJK take two cells
       }
     };
     if (line[0] && line[0].cmd) push(prompt, theme.accent, true);
-    for (const p of line) push(p.text, p.cmd ? fg : p.in ? (theme.tok.str || '#ffd27f') : 'rgba(230,230,230,0.82)', p.cmd);
+    for (const p of line) push(p.text, p.cmd ? fg : p.in ? (theme.tok.str || '#ffd27f') : p.color || 'rgba(230,230,230,0.82)', p.cmd || p.bold);
     rows.push(row);
   }
-  if (st.done || !st.shown.length) rows.push([...prompt].map((ch) => [ch, theme.accent, true]));
+  if (st.done || (!st.shown.length && !st.cleared)) rows.push([...prompt].map((ch) => [ch, theme.accent, true]));
   const first = Math.max(0, rows.length - maxLines);
   rows.slice(first).forEach((row, i) => {
     const y = top + i * lh + lh / 2;

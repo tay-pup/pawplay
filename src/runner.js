@@ -5,6 +5,7 @@ const cp = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 
 const WIN = process.platform === 'win32';
 const exe = (n) => (WIN ? `${n}.exe` : `./${n}`);
@@ -12,6 +13,104 @@ const runExe = (dir, n) => path.join(dir, WIN ? `${n}.exe` : n);
 
 // C/C++: make stdout unbuffered so prompts show up before the program waits for input
 const UNBUF_C = '#include <stdio.h>\n__attribute__((constructor)) static void pawplay_unbuffer(void) { setvbuf(stdout, NULL, _IONBF, 0); }\n';
+
+// C#: Console.Clear(), ReadKey(), colours and cursor calls need a real console window and throw
+// "The handle is invalid" when output is captured. The temp copy calls these stand-ins instead:
+// clears and colours become ANSI codes (shown in the video), ReadKey reads from the inputs.
+const CS_SHIM = `// Added by Pawplay for "Run it for real" only. Your files are not changed.
+using System;
+using System.IO;
+using System.Text;
+internal static class PawplayConsole
+{
+    static readonly int[] Ansi = { 30, 34, 32, 36, 31, 35, 33, 37, 90, 94, 92, 96, 91, 95, 93, 97 };
+    static ConsoleColor fg = ConsoleColor.Gray, bg = ConsoleColor.Black;
+    static bool Real => !Console.IsOutputRedirected;
+    static string title = "";
+    static bool cursorVisible = true;
+
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Init()
+    {
+        try
+        {
+            var utf8 = new UTF8Encoding(false);
+            if (Console.IsOutputRedirected) Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+            if (Console.IsErrorRedirected) Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+            if (Console.IsInputRedirected) Console.SetIn(new StreamReader(Console.OpenStandardInput(), utf8));
+        }
+        catch { }
+    }
+
+    public static void Clear() { if (Real) { try { Console.Clear(); return; } catch { } } Console.Write("\\u001b[2J\\u001b[H"); }
+    public static ConsoleColor ForegroundColor
+    {
+        get => fg;
+        set { fg = value; if (Real) { try { Console.ForegroundColor = value; return; } catch { } } Console.Write("\\u001b[" + Ansi[(int)value & 15] + "m"); }
+    }
+    public static ConsoleColor BackgroundColor
+    {
+        get => bg;
+        set { bg = value; if (Real) { try { Console.BackgroundColor = value; } catch { } } }
+    }
+    public static void ResetColor() { fg = ConsoleColor.Gray; bg = ConsoleColor.Black; if (Real) { try { Console.ResetColor(); return; } catch { } } Console.Write("\\u001b[0m"); }
+    public static ConsoleKeyInfo ReadKey(bool intercept = false)
+    {
+        if (!Console.IsInputRedirected) return Console.ReadKey(intercept);
+        string line = Console.In.ReadLine();
+        char ch = string.IsNullOrEmpty(line) ? '\\r' : line[0];
+        ConsoleKey key = ch == '\\r' ? ConsoleKey.Enter : ch == ' ' ? ConsoleKey.Spacebar
+            : char.IsLetter(ch) && char.ToUpperInvariant(ch) <= 'Z' ? (ConsoleKey)char.ToUpperInvariant(ch)
+            : char.IsDigit(ch) ? (ConsoleKey)ch : ConsoleKey.NoName;
+        return new ConsoleKeyInfo(ch, key, char.IsUpper(ch), false, false);
+    }
+    public static bool KeyAvailable => !Console.IsInputRedirected && Console.KeyAvailable;
+    public static void SetCursorPosition(int left, int top) { if (Real) { try { Console.SetCursorPosition(left, top); } catch { } } }
+    public static int CursorLeft { get { try { return Real ? Console.CursorLeft : 0; } catch { return 0; } } set { if (Real) { try { Console.CursorLeft = value; } catch { } } } }
+    public static int CursorTop { get { try { return Real ? Console.CursorTop : 0; } catch { return 0; } } set { if (Real) { try { Console.CursorTop = value; } catch { } } } }
+    public static bool CursorVisible { get => cursorVisible; set { cursorVisible = value; if (Real) { try { Console.CursorVisible = value; } catch { } } } }
+    public static string Title { get => title; set { title = value ?? ""; if (Real) { try { Console.Title = title; } catch { } } } }
+    public static int WindowWidth { get { try { return Real ? Console.WindowWidth : 100; } catch { return 100; } } set { } }
+    public static int WindowHeight { get { try { return Real ? Console.WindowHeight : 30; } catch { return 30; } } set { } }
+    public static int BufferWidth { get { try { return Real ? Console.BufferWidth : 100; } catch { return 100; } } set { } }
+    public static int BufferHeight { get { try { return Real ? Console.BufferHeight : 300; } catch { return 300; } } set { } }
+    public static void Beep() { }
+    public static void Beep(int frequency, int duration) { }
+}
+`;
+const CS_CALLS = /\b(?:global::)?(?:System\.)?Console\.(Clear|ForegroundColor|BackgroundColor|ResetColor|ReadKey|KeyAvailable|SetCursorPosition|CursorLeft|CursorTop|CursorVisible|Title|WindowWidth|WindowHeight|BufferWidth|BufferHeight|Beep)\b/g;
+
+// rewrite console calls in code, leaving strings, chars and comments alone
+function shimCsharp(src) {
+  let out = '', i = 0, code = '';
+  const flush = () => { out += code.replace(CS_CALLS, 'PawplayConsole.$1'); code = ''; };
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    let end = -1;
+    if (c === '/' && n === '/') { end = src.indexOf('\n', i); if (end < 0) end = src.length; }
+    else if (c === '/' && n === '*') { end = src.indexOf('*/', i + 2); end = end < 0 ? src.length : end + 2; }
+    else if (c === '"' || c === "'" || (c === '@' && n === '"') || (c === '$' && (n === '"' || n === '@'))) {
+      // string literal: verbatim strings double their quotes; regular ones use backslashes.
+      // Interpolated holes ({…}) are left as they are, a rare place for console calls.
+      let j = i; while (src[j] !== '"' && src[j] !== "'") j++;
+      const q = src[j], verbatim = src.slice(i, j).includes('@');
+      if (q === '"' && src.startsWith('"""', j)) { const k = src.indexOf('"""', j + 3); end = k < 0 ? src.length : k + 3; }
+      else {
+        let k = j + 1;
+        while (k < src.length) {
+          if (!verbatim && src[k] === '\\') { k += 2; continue; }
+          if (src[k] === q) { if (verbatim && src[k + 1] === q) { k += 2; continue; } break; }
+          if (!verbatim && src[k] === '\n') break;
+          k++;
+        }
+        end = Math.min(src.length, k + 1);
+      }
+    }
+    if (end > i) { flush(); out += src.slice(i, end); i = end; } else { code += c; i++; }
+  }
+  flush();
+  return out;
+}
 
 // headers kept in their own folders (include/, src/) need -I so #include "x.h" finds them
 const incDirs = (files) => [...new Set(files.filter((x) => /\.(h|hpp|hh|hxx)$/i.test(x)).map((x) => x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : '.'))].map((d) => '-I' + d);
@@ -24,6 +123,11 @@ const LANGS = [
     prepare: (dir, tool) => {
       let major = 8;
       try { major = parseInt(cp.execFileSync(tool[0], ['--version'], { encoding: 'utf8', timeout: 15000 }), 10) || 8; } catch (_) { /* default */ }
+      for (const f of walk(dir)) if (/\.cs$/i.test(f)) {
+        const src = fs.readFileSync(f, 'utf8'), out = shimCsharp(src);
+        if (out !== src) fs.writeFileSync(f, out);
+      }
+      fs.writeFileSync(path.join(dir, 'PawplayConsole.g.cs'), CS_SHIM);
       fs.writeFileSync(path.join(dir, 'app.csproj'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net${major}.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><NoWarn>$(NoWarn);CS8600;CS8602;CS8604;CS8618;CS8625</NoWarn></PropertyGroup></Project>`);
     },
     steps: (t) => [{ cmd: [...t, 'build', '-v', 'q', '-nologo', '-clp:NoSummary'], quiet: true, timeout: 180000 }, { cmd: [...t, 'run', '--no-build', '-v', 'q'], show: 'dotnet run' }]
@@ -48,6 +152,15 @@ const LANGS = [
   { id: 'powershell', test: /\.ps1$/i, tools: [['pwsh', '-NoProfile', '-File'], ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']], steps: (t, f) => [{ cmd: [...t, f], show: `.\\${f}` }] }
 ];
 
+function walk(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (!/^(bin|obj)$/i.test(e.name)) out.push(...walk(p)); } else out.push(p);
+  }
+  return out;
+}
+
 const toolCache = new Map();
 function findTool(lang) {
   for (const t of lang.tools) {
@@ -69,6 +182,8 @@ function pickMain(files) {
 }
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+// escape codes in program output: colours are kept (as \e[…m), screen clears become a \e[2J line
+const ESCAPES = /\x1b\[([0-9;?]*)([A-Za-z])|\x1b[c78=>]|\x1b\][^\x07]*\x07/g;
 const esc = (s) => s.replace(/[{}\\]/g, (c) => '\\' + c);
 
 function runStep(step, dir, inputs, onLine) {
@@ -86,20 +201,34 @@ function runStep(step, dir, inputs, onLine) {
       if (/^Picked up (_JAVA_OPTIONS|JAVA_TOOL_OPTIONS)/.test(cur)) { cur = ''; return; }
       lines.push(cur); onLine && onLine(cur); cur = '';
     };
-    const take = (buf) => {
+    let carry = '';
+    const take = (text) => {
       lastOut = Date.now();
       if (lines.length > 400 && !done) { try { child.kill(); } catch (_) {} }
       outputSeen = true;
-      for (const ch of buf.toString('utf8').replace(ANSI, '').replace(/\r\n/g, '\n')) {
-        if (ch === '\n') flushLine();
-        else if (ch !== '\r') cur += esc(ch);
+      text = carry + text.replace(/\r\n/g, '\n');
+      carry = '';
+      const open = /\x1b(\[[0-9;?]*)?$/.exec(text); // an escape code split across two reads
+      if (open) { carry = open[0]; text = text.slice(0, open.index); }
+      let last = 0, m;
+      const plain = (t) => { for (const ch of t) { if (ch === '\n') flushLine(); else if (ch !== '\r' && ch !== '\x07') cur += esc(ch); } };
+      ESCAPES.lastIndex = 0;
+      while ((m = ESCAPES.exec(text))) {
+        plain(text.slice(last, m.index)); last = ESCAPES.lastIndex;
+        if (m[2] === 'm') cur += `\\e[${m[1]}m`;
+        else if ((m[2] === 'J' && /^[23]$/.test(m[1])) || m[0] === '\x1bc') {
+          if (cur) flushLine();
+          cur = '\\e[2J'; flushLine();
+        }
       }
+      plain(text.slice(last));
     };
-    child.stdout.on('data', take);
+    const outDec = new StringDecoder('utf8'), errDec = new StringDecoder('utf8');
+    child.stdout.on('data', (b) => take(outDec.write(b)));
     child.stderr.on('data', (b) => {
-      const text = b.toString('utf8').replace(/^Picked up (_JAVA_OPTIONS|JAVA_TOOL_OPTIONS):.*\r?\n?/gm, '');
+      const text = errDec.write(b).replace(/^Picked up (_JAVA_OPTIONS|JAVA_TOOL_OPTIONS):.*\r?\n?/gm, '');
       errText += text;
-      if (text && !step.quiet && !step.compile) take(Buffer.from(text));
+      if (text && !step.quiet && !step.compile) take(text);
     });
     child.on('error', (e) => { errText += e.message; });
     const tick = setInterval(() => {
@@ -148,7 +277,7 @@ async function runProject(files, inputs, onProgress) {
       if (onProgress) onProgress(step.quiet ? 'Building…' : step.compile ? 'Compiling…' : 'Running…');
       const r = await runStep(step, dir, step.compile || step.quiet ? [] : inputs);
       if ((step.compile || step.quiet) && r.code !== 0) {
-        const msg = (r.err || r.lines.join('\n')).trim().split('\n').slice(0, 12).join('\n');
+        const msg = (r.err || r.lines.join('\n')).replace(ANSI, '').trim().split('\n').slice(0, 12).join('\n');
         return { error: `It didn't ${step.quiet ? 'build' : 'compile'}:\n${msg}` };
       }
       if (step.show) script.push(`$ ${step.show}`);
@@ -164,4 +293,4 @@ async function runProject(files, inputs, onProgress) {
   }
 }
 
-module.exports = { runProject, pickMain, LANGS };
+module.exports = { runProject, pickMain, LANGS, shimCsharp };

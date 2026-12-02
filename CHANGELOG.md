@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1 — Run it for real: C# console fixes, colours and clears
+
+- Fixed: C# programs that call `Console.Clear()` crashed under **Run it for real** with "The handle is invalid". `ReadKey`, cursor and window size calls had the same problem. The copy Pawplay runs now uses safe versions of these calls; your files are never changed.
+- `Console.ReadKey()` takes its key from your inputs (one per line).
+- C# output is UTF-8, so box drawing, ASCII art and emoji come through intact.
+- The terminal keeps **colours**: `Console.ForegroundColor`, ANSI codes from any language, bold. In the script they're written as `\e[36m`.
+- When a program **clears the screen**, the terminal clears too (`\e[2J` on its own line in the script).
+- Wide output such as ASCII-art banners shrinks to fit the terminal instead of wrapping, and emoji take their proper width.
+
 ## 1.6.0 — Sound tracks and your own cards
 
 - **Sound tab:** add songs or voice-overs to your video.

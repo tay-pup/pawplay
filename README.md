@@ -112,7 +112,9 @@ Show what the code **does**, right next to it, in the player and in every video.
 | Go, Rust, Ruby, PHP, Lua | their usual toolchain |
 | Bash / PowerShell | bash / pwsh |
 
-Prefer to write it yourself? The terminal script is plain text: `$ ` starts a command, `{text}` is typed by the user, and everything else is output.
+Colours and screen clears come through as well, so `Console.ForegroundColor`, ANSI colours and `Console.Clear()` look like they do in a real console.
+
+Prefer to write it yourself? The terminal script is plain text: `$ ` starts a command, `{text}` is typed by the user, `\e[36m` changes colour, a line with just `\e[2J` clears the screen, and everything else is output.
 
 ## Showcase ending
 
